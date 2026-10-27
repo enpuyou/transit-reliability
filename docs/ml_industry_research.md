@@ -139,3 +139,19 @@ What this changes for us: (1) a second scoring language to report next to WMATA'
 average-of-buckets rule; (2) confirmation that the by-distance split matters and that the benchmarks cap at 15 or
 30 minutes, so our far-ahead results have no public yardstick; (3) our baselines map onto the article's families
 (schedule deviation = "stays as late as now").
+
+## Added 2026-10-27: how OneBusAway computes arrival times (read from its code)
+
+Source: https://github.com/OneBusAway/onebusaway-application-modules (the repo named `onebusaway` holds only the
+parent build file), checked out 2026-10-27; files `ArrivalAndDepartureServiceImpl.java` and
+`GtfsRealtimeTripLibrary.java` under `onebusaway-transit-data-federation`.
+- Predicted arrival at a stop = the scheduled arrival + a "schedule deviation" (seconds late). The deviation comes
+  from the agency's TripUpdate when it supplies one; for a stop with no value of its own it takes the nearest
+  earlier stop's value and keeps it ("previous value", "last value" past the end). No machine learning.
+- **Slack rule** (`propagateScheduleDeviationForwardWithSlack`): schedules contain padding ("slack") at some
+  stops. A late bus is assumed to win back that padding (deviation shrinks by the slack, never below zero). An
+  early bus is assumed to wait at a stop with padding and leave on time (deviation resets to 0); with no padding it
+  is assumed to stay early.
+- The uncertainty shown is one spread (mean plus or minus one standard deviation) of deviations at that stop.
+- So the open-source reference software is "stays as late as now", plus a slack correction.
+Not checked: whether King County Metro's own feed already includes such a correction before it reaches us.
