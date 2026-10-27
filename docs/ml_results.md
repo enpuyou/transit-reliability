@@ -35,3 +35,31 @@ ahead by about half a point in the last 3 minutes. Both are about 19 points ahea
 nearly unbiased; persistence runs 16 seconds toward "predicted earlier than the bus came". **This is the bar any
 model must clear.** An earlier one-day figure (Oct 20: persistence 84.7, agency 83.7) matches. Six days of one city;
 resampling days does not capture week-to-week changes; weekends are missing.
+
+## 2026-10-27 R3 step 1: XGBoost "Model A" (no agency prediction), first run
+
+Run `train_ml_arrival_model` (prod table `transit_ml.arrival_examples`, one-off job 592552279063038, 318 s of
+compute). Trained on 2.0 M rows sampled from Oct 14-20; tuned on Oct 21-22 (stopped at 432 trees); **scored once
+on Oct 23, 24, 25 and 26 (Fri, Sat, Sun, Mon)**, 4.0 M rows. Features: time and schedule, the bus's own recent
+lateness, route, history of past days, last hour's weather. No `kcm_*` column (decision 0029). Same scoreboard SQL
+as the baselines; intervals resample the four test days (95 percent); error in seconds.
+
+| Predictor | Window score | Average absolute error | Rows scored |
+|---|---|---|---|
+| **XGBoost Model A** | **90.7% [90.1, 91.2]** | **81.8 s** | 3.48 M |
+| Stays as late as now | 86.1% [85.2, 87.4] | 97.2 s | 3.41 M |
+| Agency (KCM) | 85.3% [84.1, 87.0] | 98.0 s | 3.41 M |
+| Historical average | 70.0% [69.1, 71.3] | 142.7 s | 3.27 M |
+| Timetable | 66.6% [65.2, 67.5] | 170.1 s | 3.10 M |
+
+Model A minus the agency: +5.4 points [+3.8, +6.5]; minus "stays as late as now": +4.6 [+3.4, +5.4].
+What the model leaned on (share of gain): lateness at the last known stop 56%, lateness one stop before 23%,
+history 6%, scheduled time to go 5%.
+
+**Cautions.** (1) Four days, one of them (Oct 23) with the agency feed outage in the morning; the weekend is in the
+test but a full weekend of training history is only Oct 17-18. (2) Rows scored differ a little by predictor
+because each is placed in the window group of its OWN predicted minutes-away (WMATA's rule); 3.10 to 3.48 M, so
+this is not strictly "identical rows", and the paired gain intervals inherit that. (3) These four days are not
+the six weekdays of the earlier table, so compare predictors only within a table. (4) One model, one run: no
+repeat runs with different random seeds yet. (5) Not yet tested: Model B, ablations, route-by-route and
+hour-by-hour slices.

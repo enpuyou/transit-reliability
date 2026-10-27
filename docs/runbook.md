@@ -148,3 +148,8 @@ renewed in a browser; scheduled jobs and the GitHub workflows (which use their o
 | Trip memory uptime | continuous from 2026-10-22 00:28 UTC; 4,233 finished trips kept (6 h) at 11:43 Seattle | `/memory/status` |
 | Traffic along the route (share of the route coloured, all drawn road on the route) | route 1: 94%, 49: 99%, 7: 88% (was 21 / 74 / 79% before asking TomTom at street zoom) | `scripts` traffic check, 2026-10-22 |
 | Trip history | 404,517 trip-stop rows, 137 routes, 7.9 MB | `scripts/make_map_data.py`, 2026-10-22 |
+
+## XGBoost training run (2026-10-27)
+
+Model A, 2.0 M training rows by 22 features, 4 CPU serverless: 318 s total including loading 6.5 M rows into
+pandas and scoring 4.0 M test rows; early stopping at 432 trees (second run; the first stopped at 549).

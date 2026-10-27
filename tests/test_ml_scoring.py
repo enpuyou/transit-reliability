@@ -101,3 +101,38 @@ def test_agency_prediction_age_can_never_reveal_the_future() -> None:
     )
     names = {c.name for c in ml_examples("transit", "2026-10-20")}
     assert "ml_examples_leak_agency_age_from_future" in names
+
+
+def test_model_a_never_sees_the_agency_prediction_or_the_answer() -> None:
+    from transit_reliability.ml.train import NEVER_FEATURES, feature_columns
+
+    a = feature_columns(with_agency=False)
+    assert not [c for c in a if c.startswith("kcm_")]
+    assert not set(a) & NEVER_FEATURES
+    b = feature_columns(with_agency=True)
+    assert set(b) - set(a) == {"kcm_delay_s", "kcm_age_s", "kcm_has_bus", "kcm_canceled"}
+    assert not set(b) & NEVER_FEATURES
+
+
+def test_split_is_chronological_and_keeps_the_newest_days_for_test() -> None:
+    import datetime as dt
+
+    import pytest
+
+    from transit_reliability.ml.train import split_days
+
+    days = [dt.date(2026, 10, 14) + dt.timedelta(days=i) for i in range(12)]
+    train, valid, test = split_days(list(reversed(days)))
+    assert max(train) < min(valid) and max(valid) < min(test)
+    assert test == days[-4:] and valid == days[-6:-4] and len(train) == 6
+    with pytest.raises(ValueError):
+        split_days(days[:6])
+
+
+def test_scoreboard_can_carry_model_columns_without_changing_baselines() -> None:
+    from transit_reliability.ml.scoreboard import scoreboard_sql
+
+    assert "kcm_pred, pred_lateness_s\n" in scoreboard_sql(
+        "t", {"m": "sched + pred_lateness_s"}, "pred_lateness_s"
+    )
+    assert scoreboard_sql("t") == scoreboard_sql("t", None, "")

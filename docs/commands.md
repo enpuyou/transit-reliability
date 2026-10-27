@@ -795,6 +795,12 @@ npx wrangler tail transit-collector --format json > /tmp/tail.json   # Ctrl-C wh
 grep -c '"outcome": "ok"' /tmp/tail.json; grep '"outcome"' /tmp/tail.json | grep -vc '"ok"'
 ```
 
+2026-10-23 14:00 to 18:00 UTC (7 to 11 am Pacific): about 60 trip-update runs and 198 vehicle fetches lost.
+The Worker's `collect_failed` log showed `feed HTTP 520` / `feed HTTP 525` (Cloudflare's codes for "the server
+behind me gave an empty reply" / "secure handshake with that server failed"), so the agency's feed server was at
+fault, not our Worker. It tripped `bronze_vehicle_positions_snapshots_in_a_full_hour` (97 against a minimum of 120)
+in the 18:12 UTC `hourly_checks` run. Not recoverable. See it in Cloudflare: Workers & Pages, transit-collector, Logs.
+
 Known gaps: 2026-10-13 23:30 to 23:32 UTC (3 trip-update runs lost during a rolled-back
 split-Worker attempt); 2026-10-14 02:45 to 02:51 and 2026-10-15 17:01 to 17:06 UTC (about 5
 minutes each, whole Worker; cause not found); 2026-10-14 08:00 and 14:00 UTC (1 minute each). A Worker deploy during a run's 40 s wait also cancels that run, so
@@ -1392,3 +1398,26 @@ databricks bundle run silver_job -t prod --profile enpu --only ml_examples,ml_ba
 ```
 
 The seven `ml_examples_*` daily checks fail the build if any feature is published after its moment.
+
+## Train and score the arrival-time model (R3, 2026-10-27)
+
+`ml/train.py` trains XGBoost on `transit_ml.arrival_examples` (oldest days train, next 2 tune, newest 4 test),
+writes the test predictions to `transit_ml.model_predictions` and scores them with the baseline scoreboard SQL.
+Run it as a one-off job with the dev wheel (the dev bundle is paused, deploying it spends nothing):
+
+```bash
+databricks bundle deploy -t dev --profile enpu          # builds and uploads the wheel
+databricks jobs submit --no-wait --profile enpu --json '{
+  "run_name": "train-xgb-model-a",
+  "tasks": [{"task_key": "train", "environment_key": "default",
+    "python_wheel_task": {"package_name": "transit_reliability", "entry_point": "train_ml_arrival_model",
+      "parameters": ["--schema-prefix", "transit"]}}],   # add "--with-agency" for Model B
+  "environments": [{"environment_key": "default", "spec": {"environment_version": "3",
+    "dependencies": ["/Workspace/Users/<you>/.bundle/transit-reliability/dev/artifacts/.internal/transit_reliability-0.1.0-py3-none-any.whl", "xgboost", "mlflow"]}}]
+}'
+databricks jobs get-run-output <TASK run id> --profile enpu     # "logs" holds the printed scoreboard
+```
+
+Look for: the score table (window score, interval, average error per predictor), the feature importance, and
+`stopped at N trees`. A run takes about 5 minutes. Runs are recorded in MLflow (experiment
+`/Users/youenpu@gmail.com/transit_arrival_time`). Check that the model row count is close to the baselines'.

@@ -34,10 +34,17 @@ PREDICTORS = {
 }
 
 
-def scoreboard_sql(examples_table: str, extra_predictors: dict[str, str] | None = None) -> str:
-    """Daily sums per predictor and window, from a training table (or a table plus model predictions)."""
+def scoreboard_sql(
+    examples_table: str, extra_predictors: dict[str, str] | None = None, extra_columns: str = ""
+) -> str:
+    """Daily sums per predictor and window, from a training table (or a table plus model predictions).
+
+    A model's predictions arrive as extra columns of the table (`extra_columns`, for example
+    `pred_lateness_s`) and its predictor is an expression over them (`sched + pred_lateness_s`).
+    """
 
     preds = {**PREDICTORS, **(extra_predictors or {})}
+    extra = f", {extra_columns}" if extra_columns else ""
     union = "\nUNION ALL\n".join(
         f"SELECT service_date, '{name}' AS predictor, t, actual, {expr} AS pred FROM base"
         for name, expr in preds.items()
@@ -45,7 +52,7 @@ def scoreboard_sql(examples_table: str, extra_predictors: dict[str, str] | None 
     return f"""
     WITH base AS (
       SELECT service_date, CAST(as_of AS DOUBLE) AS t, CAST(actual_ts AS DOUBLE) AS actual, CAST(sched_ts AS DOUBLE) AS sched,
-             delay_now_s, hist_delay_mean_s, CAST(kcm_pred_ts AS DOUBLE) AS kcm_pred
+             delay_now_s, hist_delay_mean_s, CAST(kcm_pred_ts AS DOUBLE) AS kcm_pred{extra}
       FROM {examples_table}
       WHERE hist_delay_mean_s IS NOT NULL AND hist_n >= {MIN_HISTORY_N} AND kcm_has_bus AND NOT kcm_canceled
         AND kcm_pred_ts IS NOT NULL AND kcm_age_s <= {KCM_MAX_AGE_S} AND service_date <= {COMPLETE_DAY}),
