@@ -115,3 +115,27 @@ feed-latency studies; Google and Apple transit ETA internals beyond BusTr; Remix
 - Rider feedback language analysis: https://arxiv.org/abs/2410.15016v1
 - Weather and delay (DelayRadar): https://archive.isis.vanderbilt.edu/node/4788
 - NSW forum on prediction versus actual delay: https://opendataforum.transport.nsw.gov.au/t/prediction-versus-actual-delay-arrival-or-departure/2696
+
+## Added 2026-10-27: three more sources the owner pointed to
+
+- **Transit app ETA Accuracy Benchmark** (blog: https://blog.transitapp.com/how-on-target-is-that-eta-really-now-theres-a-way-to-know/ ;
+  rules: https://github.com/TransitApp/ETA-Accuracy-Benchmark). Open, descended from a 2015 IBI Group / RTD Denver
+  method. A prediction is sorted by how long before the actual arrival it was sampled, and counts as accurate if
+  the bus arrives within a window around the predicted time: 0-3 min: 30 s early to 1.5 min late; 3-6 min: 1 min
+  early to 2.5 min late; 6-10 min: 1 min early to 3.5 min late; 10-15 min: 1.5 min early to 4.5 min late. Overall
+  accuracy = the plain average of the four bucket percentages (so small buckets count as much as big ones).
+  Nothing beyond 15 minutes ahead is scored. The blog gives no results and does not describe Transit's own model
+  beyond "machine learning". Stricter than WMATA's windows (for example 1 min early at 3-6 min vs 1.5 min).
+- **ITS Feed, "How real-time arrival predictions work"** (https://its-feed.com/articles/how-real-time-arrival-predictions-work/).
+  Trade article, partly opinion. Names three method families: schedule deviation (carry the bus's current
+  lateness to every later stop; fine over short horizons, "drifts on longer legs"), historical/statistical
+  (typical segment run times, Kalman filter), and machine learning (more inputs, data-hungry, "can degrade
+  quietly"). Opinion: "the binding constraint is the data, not the math". Cites a 2023 New York study where a
+  neural network over 200+ routes kept average error "under about 40 seconds" (definition not given, so not
+  comparable with our numbers). GTFS-realtime guidance: refresh at least every 30 s, data no older than 90 s.
+- **seattlebuses.com OneBusAway guide**: the page fetched as a title only (live map), nothing usable (2026-10-27).
+
+What this changes for us: (1) a second scoring language to report next to WMATA's, Transit's windows and its
+average-of-buckets rule; (2) confirmation that the by-distance split matters and that the benchmarks cap at 15 or
+30 minutes, so our far-ahead results have no public yardstick; (3) our baselines map onto the article's families
+(schedule deviation = "stays as late as now").
