@@ -381,17 +381,17 @@ def build_ml_baseline_scores() -> None:
 
 
 def train_ml_arrival_model() -> None:
-    """Train and score the XGBoost arrival-time model (Model A, or B with --with-agency)."""
+    """Train and score the XGBoost arrival-time model (it never sees the agency's prediction)."""
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--schema-prefix", required=True)
-    parser.add_argument("--with-agency", action="store_true")
+    parser.add_argument("--name", default="xgb_v2")
     parser.add_argument("--train-rows", type=int, default=2_000_000)
     args = parser.parse_args()
 
     from transit_reliability.ml.train import run
 
-    run(_spark_session(), args.schema_prefix, args.with_agency, args.train_rows)
+    run(_spark_session(), args.schema_prefix, args.name, args.train_rows)
 
 
 def build_gold_trip_delivery() -> None:

@@ -420,6 +420,8 @@ def ml_examples(prefix: str, day: str) -> list[CheckSpec]:
         "ml_examples_leak_state_published_after_moment": "state_visible_at > as_of",
         "ml_examples_leak_agency_snapshot_after_moment": "kcm_first_seen > as_of",
         "ml_examples_leak_history_not_from_before": "hist_last_day >= service_date",
+        "ml_examples_leak_trip_history_not_from_before": "hist_trip_last_day >= service_date",
+        "ml_examples_leak_hour_history_not_from_before": "hist_hour_last_day >= service_date",
         "ml_examples_leak_target_already_reached": "actual_ts <= as_of",
         "ml_examples_leak_now_stop_not_before_target": "last_seq >= stop_sequence",
         # a negative age would say how many seconds the agency's prediction stayed unchanged AFTER the moment

@@ -103,15 +103,15 @@ def test_agency_prediction_age_can_never_reveal_the_future() -> None:
     assert "ml_examples_leak_agency_age_from_future" in names
 
 
-def test_model_a_never_sees_the_agency_prediction_or_the_answer() -> None:
+def test_model_never_sees_the_agency_prediction_or_the_answer() -> None:
     from transit_reliability.ml.train import NEVER_FEATURES, feature_columns
 
-    a = feature_columns(with_agency=False)
-    assert not [c for c in a if c.startswith("kcm_")]
-    assert not set(a) & NEVER_FEATURES
-    b = feature_columns(with_agency=True)
-    assert set(b) - set(a) == {"kcm_delay_s", "kcm_age_s", "kcm_has_bus", "kcm_canceled"}
-    assert not set(b) & NEVER_FEATURES
+    cols = feature_columns()
+    assert not [c for c in cols if c.startswith("kcm_")]
+    assert not set(cols) & NEVER_FEATURES
+    assert (
+        "hist_trip_delay_mean_s" in cols and "hist_trip_n" in cols
+    )  # the exact trip, with its count
 
 
 def test_split_is_chronological_and_keeps_the_newest_days_for_test() -> None:

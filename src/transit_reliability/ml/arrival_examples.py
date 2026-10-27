@@ -20,12 +20,14 @@ NO PEEKING (the "as of t" rule). Every feature comes from information that had b
   it (the first report after the bus passed the stop) first appeared in the agency feed (bronze
   `feed_header_ts`); reports reach us a median 57 s after their GPS time, so using the stamp would leak;
 - the agency's prediction: the newest snapshot first seen at or before `as_of`;
-- history (typical lateness at this stop, time of day and day type): only service dates BEFORE this one;
+- history: only service dates BEFORE this one, at three levels of detail, each with its count of past
+  observations: this stop in a 6-hour band (`hist_*`), this stop in the same clock hour (`hist_hour_*`), and
+  this exact scheduled trip at this stop (`hist_trip_*`, the thinnest but the most alike);
 - weather: the last COMPLETE hour before `as_of`.
 Freshness of the agency's prediction (`kcm_age_s`) is time since it was last confirmed, never below zero: a
 negative value would say "this prediction stayed unchanged for N more seconds after the moment", which is the
 future (found and fixed 2026-10-22: the first version had it, and no check caught it until a row was read by hand).
-The audit columns `state_visible_at`, `kcm_first_seen` and `hist_last_day` let the checks prove it
+The audit columns `state_visible_at`, `kcm_first_seen` and the `hist_*_last_day` columns let the checks prove it
 (`ml_examples_leak_*` in audit/catalog.py): none may be later than `as_of` (or this service date).
 """
 
@@ -88,13 +90,24 @@ def arrival_examples_sql(prefix: str, day: dt.date) -> str:
         ON s.service_date = t.service_date AND s.trip_id = t.trip_id AND s.stop_sequence = t.stop_sequence
       WHERE CAST(s.first_seen AS DOUBLE) <= t.as_of),
     kcm AS (SELECT * FROM kcm_all WHERE rn = 1),
-    hist AS (
-      SELECT sv.route_id, sv.stop_id, {band_sql(pt_hour)} AS band, {day_type_sql("sv.service_date")} AS day_type,
-             avg(sv.arr_delay_s) AS hist_delay_mean_s, count(*) AS hist_n, max(sv.service_date) AS hist_last_day
+    hbase AS (
+      SELECT sv.route_id, sv.trip_id, sv.stop_id, sv.service_date, sv.arr_delay_s,
+             {pt_hour} AS hr, {band_sql(pt_hour)} AS band, {day_type_sql("sv.service_date")} AS day_type
       FROM {silver}.stop_visits sv
       WHERE sv.service_date BETWEEN DATE'{d}' - INTERVAL {HISTORY_DAYS} DAYS AND DATE'{d}' - INTERVAL 1 DAYS
-        AND sv.arr_est IS NOT NULL AND sv.arr_delay_s IS NOT NULL AND unix_timestamp(sv.arr_hi) - unix_timestamp(sv.arr_lo) <= {STATE_WIDTH_S}
-      GROUP BY 1, 2, 3, 4),
+        AND sv.arr_est IS NOT NULL AND sv.arr_delay_s IS NOT NULL AND unix_timestamp(sv.arr_hi) - unix_timestamp(sv.arr_lo) <= {STATE_WIDTH_S}),
+    hist AS (
+      SELECT route_id, stop_id, band, day_type,
+             avg(arr_delay_s) AS hist_delay_mean_s, count(*) AS hist_n, max(service_date) AS hist_last_day
+      FROM hbase GROUP BY 1, 2, 3, 4),
+    hist_trip AS (
+      SELECT trip_id, stop_id, day_type,
+             avg(arr_delay_s) AS hist_trip_delay_mean_s, count(*) AS hist_trip_n, max(service_date) AS hist_trip_last_day
+      FROM hbase GROUP BY 1, 2, 3),
+    hist_hour AS (
+      SELECT route_id, stop_id, hr, day_type,
+             avg(arr_delay_s) AS hist_hour_delay_mean_s, count(*) AS hist_hour_n, max(service_date) AS hist_hour_last_day
+      FROM hbase GROUP BY 1, 2, 3, 4),
     wx AS (SELECT hour_start, weather_class FROM {silver}.weather_hourly WHERE n_obs >= 6)
     SELECT t.service_date, t.trip_id, t.route_id, t.direction_id, t.stop_sequence, t.stop_id, t.timepoint,
            timestamp_seconds(t.as_of) AS as_of, timestamp_seconds(t.sched) AS sched_ts, timestamp_seconds(t.actual) AS actual_ts,
@@ -107,13 +120,18 @@ def arrival_examples_sql(prefix: str, day: dt.date) -> str:
            t.as_of - st.state_visible_at AS state_visible_lag_s, t.sched - st.last_sched AS sched_gap_s,
            timestamp_seconds(k.kcm_pred) AS kcm_pred_ts, k.kcm_pred - t.sched AS kcm_delay_s, greatest(0, t.as_of - k.last_seen) AS kcm_age_s,
            (k.vehicle_id IS NOT NULL AND k.vehicle_id <> '') AS kcm_has_bus, (k.trip_rel = 3) AS kcm_canceled,
-           h.hist_delay_mean_s, h.hist_n, w.weather_class AS weather_prev_hour,
-           timestamp_seconds(st.state_visible_at) AS state_visible_at, timestamp_seconds(k.first_seen) AS kcm_first_seen, h.hist_last_day
+           h.hist_delay_mean_s, h.hist_n, ht.hist_trip_delay_mean_s, ht.hist_trip_n,
+           hh.hist_hour_delay_mean_s, hh.hist_hour_n, w.weather_class AS weather_prev_hour,
+           timestamp_seconds(st.state_visible_at) AS state_visible_at, timestamp_seconds(k.first_seen) AS kcm_first_seen, h.hist_last_day,
+           ht.hist_trip_last_day, hh.hist_hour_last_day
     FROM targets t
     JOIN state st ON st.trip_id = t.trip_id AND st.as_of = t.as_of
     LEFT JOIN kcm k ON k.trip_id = t.trip_id AND k.stop_sequence = t.stop_sequence AND k.as_of = t.as_of
     LEFT JOIN hist h ON h.route_id = t.route_id AND h.stop_id = t.stop_id
          AND h.band = {band_sql("hour(from_utc_timestamp(timestamp_seconds(t.sched), 'America/Los_Angeles'))")} AND h.day_type = {day_type_sql("t.service_date")}
+    LEFT JOIN hist_trip ht ON ht.trip_id = t.trip_id AND ht.stop_id = t.stop_id AND ht.day_type = {day_type_sql("t.service_date")}
+    LEFT JOIN hist_hour hh ON hh.route_id = t.route_id AND hh.stop_id = t.stop_id AND hh.day_type = {day_type_sql("t.service_date")}
+         AND hh.hr = hour(from_utc_timestamp(timestamp_seconds(t.sched), 'America/Los_Angeles'))
     LEFT JOIN wx w ON w.hour_start = date_trunc('HOUR', timestamp_seconds(t.as_of) - INTERVAL 1 HOUR)
     WHERE st.delay_now_s IS NOT NULL AND t.stop_sequence > st.last_seq"""
 

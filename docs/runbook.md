@@ -151,5 +151,5 @@ renewed in a browser; scheduled jobs and the GitHub workflows (which use their o
 
 ## XGBoost training run (2026-10-27)
 
-Model A, 2.0 M training rows by 22 features, 4 CPU serverless: 318 s total including loading 6.5 M rows into
+xgb_a, 2.0 M training rows by 22 features, 4 CPU serverless: 318 s total including loading 6.5 M rows into
 pandas and scoring 4.0 M test rows; early stopping at 432 trees (second run; the first stopped at 549).

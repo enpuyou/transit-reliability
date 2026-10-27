@@ -52,8 +52,7 @@ that table fixes the moment from the actual arrival, which would leak the answer
   trend, speed, age of report), trip so far, route memory (past days only), this exact trip's habit, neighbours
   (gap to the buses ahead and behind), the bus's previous trip, the agency's own prediction, disruption (skipped
   stops, detours, collisions and fires nearby), context (hour, weekday, weather, large events nearby). The
-  agency's prediction group is switched off for the headline model and on for a second "correction" model
-  (decision 0029).
+  agency's prediction is NOT an input to any model; it is only a baseline (decision 0029).
 - **Volume:** sampled (for example one moment every 2 minutes per trip) to a few million rows.
 - **As of t** (leakage rule, section 6) applies to every feature.
 

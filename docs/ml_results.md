@@ -36,23 +36,23 @@ nearly unbiased; persistence runs 16 seconds toward "predicted earlier than the 
 model must clear.** An earlier one-day figure (Oct 20: persistence 84.7, agency 83.7) matches. Six days of one city;
 resampling days does not capture week-to-week changes; weekends are missing.
 
-## 2026-10-27 R3 step 1: XGBoost "Model A" (no agency prediction), first run
+## 2026-10-27 R3 step 1: XGBoost `xgb_a` (no agency prediction), first run
 
 Run `train_ml_arrival_model` (prod table `transit_ml.arrival_examples`, one-off job 592552279063038, 318 s of
 compute). Trained on 2.0 M rows sampled from Oct 14-20; tuned on Oct 21-22 (stopped at 432 trees); **scored once
 on Oct 23, 24, 25 and 26 (Fri, Sat, Sun, Mon)**, 4.0 M rows. Features: time and schedule, the bus's own recent
-lateness, route, history of past days, last hour's weather. No `kcm_*` column (decision 0029). Same scoreboard SQL
+lateness, route, history of past days, last hour's weather. No `kcm_*` column (decision 0029; the model never uses the agency prediction). Same scoreboard SQL
 as the baselines; intervals resample the four test days (95 percent); error in seconds.
 
 | Predictor | Window score | Average absolute error | Rows scored |
 |---|---|---|---|
-| **XGBoost Model A** | **90.7% [90.1, 91.2]** | **81.8 s** | 3.48 M |
+| **XGBoost xgb_a** | **90.7% [90.1, 91.2]** | **81.8 s** | 3.48 M |
 | Stays as late as now | 86.1% [85.2, 87.4] | 97.2 s | 3.41 M |
 | Agency (KCM) | 85.3% [84.1, 87.0] | 98.0 s | 3.41 M |
 | Historical average | 70.0% [69.1, 71.3] | 142.7 s | 3.27 M |
 | Timetable | 66.6% [65.2, 67.5] | 170.1 s | 3.10 M |
 
-Model A minus the agency: +5.4 points [+3.8, +6.5]; minus "stays as late as now": +4.6 [+3.4, +5.4].
+xgb_a minus the agency: +5.4 points [+3.8, +6.5]; minus "stays as late as now": +4.6 [+3.4, +5.4].
 What the model leaned on (share of gain): lateness at the last known stop 56%, lateness one stop before 23%,
 history 6%, scheduled time to go 5%.
 
@@ -61,5 +61,28 @@ test but a full weekend of training history is only Oct 17-18. (2) Rows scored d
 because each is placed in the window group of its OWN predicted minutes-away (WMATA's rule); 3.10 to 3.48 M, so
 this is not strictly "identical rows", and the paired gain intervals inherit that. (3) These four days are not
 the six weekdays of the earlier table, so compare predictors only within a table. (4) One model, one run: no
-repeat runs with different random seeds yet. (5) Not yet tested: Model B, ablations, route-by-route and
+repeat runs with different random seeds yet. (5) Not yet tested: ablations, route-by-route and
 hour-by-hour slices.
+
+## 2026-10-27 R3 step 2: `xgb_v2`, with hour and exact-trip history
+
+Same split, rows, settings and scoring as `xgb_a`. Added to the inputs: lateness at this stop in the same clock
+hour on past days and on this exact scheduled trip, each with its count of past observations (training table
+rebuilt first; zero rows with history from the same day or later; on average 4.0 past observations for the exact
+trip, 14.5 for the hour, 63.3 for the 6-hour block; 18% of rows have no exact-trip history). Run 2026-10-27,
+stopped at 351 trees.
+
+| Predictor | Window score | Average absolute error |
+|---|---|---|
+| `xgb_v2` | 90.7% [90.2, 91.2] | 81.0 s |
+| `xgb_a` (before) | 90.7% [90.1, 91.2] | 81.8 s |
+| Stays as late as now | 86.1% | 97.2 s |
+| Agency | 85.3% | 98.0 s |
+
+`xgb_v2` minus the agency: +5.46 points [+3.87, +6.48]; minus "stays as late as now": +4.67 [+3.54, +5.39].
+
+Reading: the finer history made **no visible difference** to the window score and shaved 0.8 s (1%) off the
+average error. The exact-trip and same-hour columns took 2.5% and 2.1% of the model's gain; the lateness of the
+bus right now (57%) and one stop earlier (23%) still carry the prediction. The earlier experiment (history alone,
+no live lateness) did show the exact trip as the best history; here the live lateness already holds most of that
+information. With only 4 past observations per trip this may improve as weekdays accumulate (unverified).

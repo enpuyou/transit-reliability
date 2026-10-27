@@ -1411,7 +1411,7 @@ databricks jobs submit --no-wait --profile enpu --json '{
   "run_name": "train-xgb-model-a",
   "tasks": [{"task_key": "train", "environment_key": "default",
     "python_wheel_task": {"package_name": "transit_reliability", "entry_point": "train_ml_arrival_model",
-      "parameters": ["--schema-prefix", "transit"]}}],   # add "--with-agency" for Model B
+      "parameters": ["--schema-prefix", "transit"]}}],   # optional: "--name", "xgb_v3" to keep earlier predictions
   "environments": [{"environment_key": "default", "spec": {"environment_version": "3",
     "dependencies": ["/Workspace/Users/<you>/.bundle/transit-reliability/dev/artifacts/.internal/transit_reliability-0.1.0-py3-none-any.whl", "xgboost", "mlflow"]}}]
 }'

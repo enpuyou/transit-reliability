@@ -5,8 +5,8 @@ WHAT IS PREDICTED (the dependent variable): `lateness_s`, how many seconds late 
 when it reaches the target stop. The predicted arrival is `sched_ts + predicted lateness`, the same shape as
 the "stays as late as it is now" baseline (`sched + delay_now_s`), so the model is scored by the same rules.
 
-WHAT IT SEES (the independent variables, "features"): see FEATURE_GROUPS. The headline model, "Model A"
-(decision 0029), never sees any `kcm_*` column (the agency's own prediction). "Model B" adds that group.
+WHAT IT SEES (the independent variables, "features"): see FEATURE_GROUPS. The model never sees any
+`kcm_*` column (the agency's own prediction): we are trying to beat the agency, not correct it (decision 0029).
 
 SPLIT. Chronological only: earliest days train, the next days tune (stop adding trees when the error on
 them stops falling), the newest days are the test, touched once. Scoring goes through
@@ -32,10 +32,16 @@ FEATURE_GROUPS: dict[str, tuple[str, ...]] = {
         "sched_gap_s",
     ),
     "route": ("route_id",),
-    "history (past days only)": ("hist_delay_mean_s", "hist_n"),
+    "history (past days only)": (
+        "hist_delay_mean_s",
+        "hist_n",
+        "hist_hour_delay_mean_s",
+        "hist_hour_n",
+        "hist_trip_delay_mean_s",
+        "hist_trip_n",
+    ),
     "weather": ("weather_prev_hour",),
 }
-AGENCY_GROUP = ("kcm_delay_s", "kcm_age_s", "kcm_has_bus", "kcm_canceled")
 CATEGORICAL = ("route_id", "day_type", "band", "weather_prev_hour")
 # columns that hold the answer or audit the table; a model must never see them
 NEVER_FEATURES = frozenset(
@@ -47,18 +53,19 @@ NEVER_FEATURES = frozenset(
         "state_visible_at",
         "kcm_first_seen",
         "hist_last_day",
+        "hist_hour_last_day",
+        "hist_trip_last_day",
         "kcm_pred_ts",
     }
 )
 KEYS = ("service_date", "trip_id", "stop_sequence")
 VALID_DAYS = 2
 TEST_DAYS = 4
-MODEL_NAME = {False: "xgb_a", True: "xgb_b"}
+DEFAULT_NAME = "xgb_v2"  # xgb_a was the first run, without the hour and exact-trip history
 
 
-def feature_columns(with_agency: bool) -> list[str]:
-    cols = [c for group in FEATURE_GROUPS.values() for c in group]
-    return cols + list(AGENCY_GROUP) if with_agency else cols
+def feature_columns() -> list[str]:
+    return [c for group in FEATURE_GROUPS.values() for c in group]
 
 
 def split_days(
@@ -74,13 +81,13 @@ def split_days(
 
 
 def to_matrix(
-    frame: Any, with_agency: bool, categories: dict[str, list[str]] | None = None
+    frame: Any, categories: dict[str, list[str]] | None = None
 ) -> tuple[Any, dict[str, list[str]]]:
     """Features as a numeric table; text columns become categories fixed by the training days."""
 
     import pandas as pd
 
-    x = frame[feature_columns(with_agency)].copy()
+    x = frame[feature_columns()].copy()
     cats = categories or {
         c: sorted(x[c].dropna().astype(str).unique()) for c in CATEGORICAL if c in x
     }
@@ -96,7 +103,7 @@ def to_matrix(
 def _load(spark: Any, table: str, days: list[dt.date], limit: int | None, seed: int) -> Any:
     from pyspark.sql import functions as F
 
-    cols = [TARGET, *KEYS, "sched_ts", *feature_columns(True)]
+    cols = [TARGET, *KEYS, "sched_ts", *feature_columns()]
     df = spark.table(table).where(F.col("service_date").isin([d.isoformat() for d in days]))
     df = df.select(*dict.fromkeys(cols), F.col("as_of").cast("double").alias("as_of_s"))
     if limit is not None:
@@ -106,10 +113,9 @@ def _load(spark: Any, table: str, days: list[dt.date], limit: int | None, seed: 
     return df.toPandas()
 
 
-def run(spark: Any, prefix: str, with_agency: bool = False, train_rows: int = 2_000_000) -> None:
+def run(spark: Any, prefix: str, name: str = DEFAULT_NAME, train_rows: int = 2_000_000) -> None:
     import xgboost as xgb
 
-    name = MODEL_NAME[with_agency]
     examples = f"workspace.{prefix}_ml.arrival_examples"
     complete = [
         r["service_date"]
@@ -126,9 +132,9 @@ def run(spark: Any, prefix: str, with_agency: bool = False, train_rows: int = 2_
     test = _load(spark, examples, test_d, None, 2)
     print(f"rows: train {len(train)}, tune {len(valid)}, test {len(test)}")
 
-    x_train, cats = to_matrix(train, with_agency)
-    x_valid, _ = to_matrix(valid, with_agency, cats)
-    x_test, _ = to_matrix(test, with_agency, cats)
+    x_train, cats = to_matrix(train)
+    x_valid, _ = to_matrix(valid, cats)
+    x_test, _ = to_matrix(test, cats)
     model = xgb.XGBRegressor(
         objective="reg:absoluteerror",  # median-style: a few very late buses do not dominate
         n_estimators=1500,
@@ -168,7 +174,7 @@ def run(spark: Any, prefix: str, with_agency: bool = False, train_rows: int = 2_
     report = _summarize(daily, name)
 
     importance = sorted(
-        zip(feature_columns(with_agency), model.feature_importances_, strict=True),
+        zip(feature_columns(), model.feature_importances_, strict=True),
         key=lambda p: -p[1],
     )
     print("feature importance (share of the model's gain):")
