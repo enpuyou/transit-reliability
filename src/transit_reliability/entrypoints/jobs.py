@@ -385,13 +385,17 @@ def train_ml_arrival_model() -> None:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--schema-prefix", required=True)
-    parser.add_argument("--name", default="xgb_v2")
+    parser.add_argument("--name", default="xgb_v3")
+    parser.add_argument(
+        "--exclude", default="", help="feature groups to leave out, comma separated"
+    )
     parser.add_argument("--train-rows", type=int, default=2_000_000)
     args = parser.parse_args()
 
     from transit_reliability.ml.train import run
 
-    run(_spark_session(), args.schema_prefix, args.name, args.train_rows)
+    exclude = tuple(g for g in args.exclude.split(",") if g)
+    run(_spark_session(), args.schema_prefix, args.name, args.train_rows, exclude)
 
 
 def build_gold_trip_delivery() -> None:

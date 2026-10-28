@@ -16,7 +16,7 @@ is the predictor's OWN predicted time minus the moment (as in WMATA's definition
 `scoring.bootstrap_by_day` give intervals that resample whole days.
 """
 
-from transit_reliability.ml.scoring import bucket_sql, window_sql
+from transit_reliability.ml.scoring import WMATA_WINDOWS, Windows, bucket_sql, window_sql
 
 KCM_MAX_AGE_S = 120
 MIN_HISTORY_N = (
@@ -34,37 +34,85 @@ PREDICTORS = {
 }
 
 
-def scoreboard_sql(
-    examples_table: str, extra_predictors: dict[str, str] | None = None, extra_columns: str = ""
-) -> str:
-    """Daily sums per predictor and window, from a training table (or a table plus model predictions).
+DISTANCE_BANDS = (
+    (0, 3),
+    (3, 6),
+    (6, 10),
+    (10, 15),
+    (15, 30),
+    (30, 60),
+)  # minutes until the real arrival
 
-    A model's predictions arrive as extra columns of the table (`extra_columns`, for example
-    `pred_lateness_s`) and its predictor is an expression over them (`sched + pred_lateness_s`).
-    """
+
+def _common_rows(
+    examples_table: str, extra_predictors: dict[str, str] | None, extra_columns: str
+) -> str:
+    """`WITH base ..., preds ...`: one row per predictor and example, only the rows every predictor can answer."""
 
     preds = {**PREDICTORS, **(extra_predictors or {})}
     extra = f", {extra_columns}" if extra_columns else ""
     union = "\nUNION ALL\n".join(
-        f"SELECT service_date, '{name}' AS predictor, t, actual, {expr} AS pred FROM base"
+        f"SELECT service_date, '{name}' AS predictor, t, actual, stops_to_go, {expr} AS pred FROM base"
         for name, expr in preds.items()
     )
     return f"""
     WITH base AS (
       SELECT service_date, CAST(as_of AS DOUBLE) AS t, CAST(actual_ts AS DOUBLE) AS actual, CAST(sched_ts AS DOUBLE) AS sched,
-             delay_now_s, hist_delay_mean_s, CAST(kcm_pred_ts AS DOUBLE) AS kcm_pred{extra}
+             delay_now_s, hist_delay_mean_s, stops_to_go, CAST(kcm_pred_ts AS DOUBLE) AS kcm_pred{extra}
       FROM {examples_table}
       WHERE hist_delay_mean_s IS NOT NULL AND hist_n >= {MIN_HISTORY_N} AND kcm_has_bus AND NOT kcm_canceled
         AND kcm_pred_ts IS NOT NULL AND kcm_age_s <= {KCM_MAX_AGE_S} AND service_date <= {COMPLETE_DAY}),
-    preds AS ({union}),
+    preds AS ({union})"""
+
+
+def scoreboard_sql(
+    examples_table: str,
+    extra_predictors: dict[str, str] | None = None,
+    extra_columns: str = "",
+    windows: Windows = WMATA_WINDOWS,
+    bucket_on: str = "predicted",
+) -> str:
+    """Daily sums per predictor and window, from a training table (or a table plus model predictions).
+
+    A model's predictions arrive as extra columns of the table (`extra_columns`, for example
+    `pred_lateness_s`) and its predictor is an expression over them (`sched + pred_lateness_s`).
+    `windows` is the scoring rule (WMATA's by default, or Transit's); `bucket_on` says whether a prediction
+    is sorted by the minutes away it PREDICTED (WMATA) or by the minutes left until the bus REALLY arrived
+    (Transit's benchmark).
+    """
+
+    minutes = "(pred - t) / 60.0" if bucket_on == "predicted" else "(actual - t) / 60.0"
+    return f"""{_common_rows(examples_table, extra_predictors, extra_columns)},
     scored AS (
       SELECT service_date, predictor, actual - pred AS err_s, actual - t AS to_go_s,
-             {bucket_sql("(pred - t) / 60.0")} AS bucket, {window_sql("(pred - t) / 60.0", "actual - pred")} AS in_window
+             {bucket_sql(minutes, windows)} AS bucket, {window_sql(minutes, "actual - pred", windows)} AS in_window
       FROM preds)
     SELECT service_date, predictor, bucket, count(*) AS n, sum(in_window) AS n_in_window,
            sum(abs(err_s)) AS sum_abs_err, sum(err_s * err_s) AS sum_sq_err, sum(err_s) AS sum_err,
            sum(abs(err_s) / to_go_s) AS sum_abs_pct_err
     FROM scored WHERE bucket IS NOT NULL AND to_go_s > 0 GROUP BY service_date, predictor, bucket"""
+
+
+def distance_sql(
+    examples_table: str,
+    extra_predictors: dict[str, str] | None = None,
+    extra_columns: str = "",
+) -> str:
+    """Error by how far ahead the target stop is, on the same common rows (no window rule, so nothing is dropped).
+
+    Bands are minutes until the bus REALLY arrived. Also reports the typical number of stops ahead.
+    """
+
+    case = " ".join(
+        f"WHEN to_go_s >= {lo * 60} AND to_go_s < {hi * 60} THEN '{lo}-{hi}'"
+        for lo, hi in DISTANCE_BANDS
+    )
+    return f"""{_common_rows(examples_table, extra_predictors, extra_columns)},
+    scored AS (
+      SELECT predictor, abs(actual - pred) AS abs_err, actual - t AS to_go_s, stops_to_go FROM preds)
+    SELECT predictor, CASE {case} END AS band, count(*) AS n, avg(abs_err) AS mae_s,
+           percentile_approx(abs_err, 0.9) AS p90_s, avg(stops_to_go) AS avg_stops_ahead
+    FROM scored WHERE to_go_s > 0 GROUP BY 1, 2 HAVING band IS NOT NULL ORDER BY 2, 1"""
 
 
 def build_baseline_scores(spark: object, prefix: str) -> None:

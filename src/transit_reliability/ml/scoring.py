@@ -26,47 +26,65 @@ WMATA_WINDOWS: tuple[tuple[float, float, float, float], ...] = (
 )
 BUCKETS = ("0-3", "3-6", "6-12", "12-30")
 
+# The Transit app's open ETA Accuracy Benchmark (github.com/TransitApp/ETA-Accuracy-Benchmark):
+# same shape, stricter windows, nothing beyond 15 minutes. It sorts a prediction by the time left
+# until the bus REALLY arrived (not the predicted time), and its overall figure is the plain
+# average of the four window shares.
+TRANSIT_WINDOWS: tuple[tuple[float, float, float, float], ...] = (
+    (0.0, 3.0, -30.0, 90.0),
+    (3.0, 6.0, -60.0, 150.0),
+    (6.0, 10.0, -60.0, 210.0),
+    (10.0, 15.0, -90.0, 270.0),
+)
+Windows = tuple[tuple[float, float, float, float], ...]
 
-def bucket_index(minutes_away: float) -> int | None:
+
+def bucket_names(windows: Windows = WMATA_WINDOWS) -> tuple[str, ...]:
+    return tuple(f"{lo:g}-{hi:g}" for lo, hi, _, _ in windows)
+
+
+def bucket_index(minutes_away: float, windows: Windows = WMATA_WINDOWS) -> int | None:
     """The window for a prediction made when the bus was `minutes_away` minutes from the stop.
 
-    Predictions 30 or more minutes ahead, and negative ones (the predicted time had already
+    Predictions beyond the last window, and negative ones (the predicted time had already
     passed), are not scored by this definition.
     """
 
-    for i, (lo, hi, _, _) in enumerate(WMATA_WINDOWS):
+    for i, (lo, hi, _, _) in enumerate(windows):
         if lo <= minutes_away < hi:
             return i
     return None
 
 
-def within_window(minutes_away: float, actual_minus_predicted_s: float) -> bool | None:
+def within_window(
+    minutes_away: float, actual_minus_predicted_s: float, windows: Windows = WMATA_WINDOWS
+) -> bool | None:
     """True if the arrival fell inside the window, False if outside, None if not scorable."""
 
-    i = bucket_index(minutes_away)
+    i = bucket_index(minutes_away, windows)
     if i is None:
         return None
-    _, _, early, late = WMATA_WINDOWS[i]
+    _, _, early, late = windows[i]
     return early <= actual_minus_predicted_s <= late
 
 
-def window_sql(minutes_away: str, error_s: str) -> str:
+def window_sql(minutes_away: str, error_s: str, windows: Windows = WMATA_WINDOWS) -> str:
     """The same rule as a Spark SQL expression: 1.0 inside, 0.0 outside, NULL if not scorable."""
 
     parts = " ".join(
         f"WHEN {minutes_away} >= {lo} AND {minutes_away} < {hi} "
         f"THEN CASE WHEN {error_s} BETWEEN {early} AND {late} THEN 1.0 ELSE 0.0 END"
-        for lo, hi, early, late in WMATA_WINDOWS
+        for lo, hi, early, late in windows
     )
     return f"CASE {parts} END"
 
 
-def bucket_sql(minutes_away: str) -> str:
-    """The window name for a predicted minutes-away, as a Spark SQL expression."""
+def bucket_sql(minutes_away: str, windows: Windows = WMATA_WINDOWS) -> str:
+    """The window name for a (predicted or actual) minutes-away, as a Spark SQL expression."""
 
     parts = " ".join(
         f"WHEN {minutes_away} >= {lo} AND {minutes_away} < {hi} THEN '{name}'"
-        for (lo, hi, _, _), name in zip(WMATA_WINDOWS, BUCKETS, strict=True)
+        for (lo, hi, _, _), name in zip(windows, bucket_names(windows), strict=True)
     )
     return f"CASE {parts} END"
 

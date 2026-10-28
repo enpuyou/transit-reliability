@@ -16,8 +16,18 @@ them stops falling), the newest days are the test, touched once. Scoring goes th
 import datetime as dt
 from typing import Any
 
-from transit_reliability.ml.scoreboard import COMPLETE_DAY, scoreboard_sql
-from transit_reliability.ml.scoring import bootstrap_by_day, paired_gain_by_day
+from transit_reliability.ml.scoreboard import (
+    COMPLETE_DAY,
+    DISTANCE_BANDS,
+    distance_sql,
+    scoreboard_sql,
+)
+from transit_reliability.ml.scoring import (
+    TRANSIT_WINDOWS,
+    bootstrap_by_day,
+    bucket_names,
+    paired_gain_by_day,
+)
 
 TARGET = "lateness_s"
 FEATURE_GROUPS: dict[str, tuple[str, ...]] = {
@@ -30,6 +40,16 @@ FEATURE_GROUPS: dict[str, tuple[str, ...]] = {
         "state_age_s",
         "state_visible_lag_s",
         "sched_gap_s",
+    ),
+    "previous bus at the target stop": (
+        "prev_bus_delay_s",
+        "prev_bus_age_s",
+        "prev_bus_sched_gap_s",
+    ),
+    "typical change since the bus's current stop": (
+        "hist_drift_s",
+        "hist_trip_drift_s",
+        "hist_trip_drift_n",
     ),
     "route": ("route_id",),
     "history (past days only)": (
@@ -55,17 +75,23 @@ NEVER_FEATURES = frozenset(
         "hist_last_day",
         "hist_hour_last_day",
         "hist_trip_last_day",
+        "prev_bus_visible_at",
         "kcm_pred_ts",
     }
 )
 KEYS = ("service_date", "trip_id", "stop_sequence")
 VALID_DAYS = 2
 TEST_DAYS = 4
-DEFAULT_NAME = "xgb_v2"  # xgb_a was the first run, without the hour and exact-trip history
+DEFAULT_NAME = "xgb_v3"  # xgb_a: first run; xgb_v2: plus hour and exact-trip history
 
 
-def feature_columns() -> list[str]:
-    return [c for group in FEATURE_GROUPS.values() for c in group]
+def feature_columns(exclude: tuple[str, ...] = ()) -> list[str]:
+    """All feature columns, minus whole groups named in `exclude` (for ablations)."""
+
+    unknown = set(exclude) - set(FEATURE_GROUPS)
+    if unknown:
+        raise ValueError(f"unknown feature group(s): {sorted(unknown)}")
+    return [c for g, cols in FEATURE_GROUPS.items() if g not in exclude for c in cols]
 
 
 def split_days(
@@ -81,13 +107,13 @@ def split_days(
 
 
 def to_matrix(
-    frame: Any, categories: dict[str, list[str]] | None = None
+    frame: Any, categories: dict[str, list[str]] | None = None, exclude: tuple[str, ...] = ()
 ) -> tuple[Any, dict[str, list[str]]]:
     """Features as a numeric table; text columns become categories fixed by the training days."""
 
     import pandas as pd
 
-    x = frame[feature_columns()].copy()
+    x = frame[feature_columns(exclude)].copy()
     cats = categories or {
         c: sorted(x[c].dropna().astype(str).unique()) for c in CATEGORICAL if c in x
     }
@@ -113,7 +139,13 @@ def _load(spark: Any, table: str, days: list[dt.date], limit: int | None, seed: 
     return df.toPandas()
 
 
-def run(spark: Any, prefix: str, name: str = DEFAULT_NAME, train_rows: int = 2_000_000) -> None:
+def run(
+    spark: Any,
+    prefix: str,
+    name: str = DEFAULT_NAME,
+    train_rows: int = 2_000_000,
+    exclude: tuple[str, ...] = (),
+) -> None:
     import xgboost as xgb
 
     examples = f"workspace.{prefix}_ml.arrival_examples"
@@ -132,9 +164,9 @@ def run(spark: Any, prefix: str, name: str = DEFAULT_NAME, train_rows: int = 2_0
     test = _load(spark, examples, test_d, None, 2)
     print(f"rows: train {len(train)}, tune {len(valid)}, test {len(test)}")
 
-    x_train, cats = to_matrix(train)
-    x_valid, _ = to_matrix(valid, cats)
-    x_test, _ = to_matrix(test, cats)
+    x_train, cats = to_matrix(train, None, exclude)
+    x_valid, _ = to_matrix(valid, cats, exclude)
+    x_test, _ = to_matrix(test, cats, exclude)
     model = xgb.XGBRegressor(
         objective="reg:absoluteerror",  # median-style: a few very late buses do not dominate
         n_estimators=1500,
@@ -172,9 +204,16 @@ def run(spark: Any, prefix: str, name: str = DEFAULT_NAME, train_rows: int = 2_0
     sql = scoreboard_sql("scored_examples", {name: "sched + pred_lateness_s"}, "pred_lateness_s")
     daily = spark.sql(sql).toPandas()
     report = _summarize(daily, name)
+    extra = {name: "sched + pred_lateness_s"}
+    transit = spark.sql(
+        scoreboard_sql("scored_examples", extra, "pred_lateness_s", TRANSIT_WINDOWS, "actual")
+    ).toPandas()
+    report["transit_benchmark"] = _print_transit(transit)
+    dist = spark.sql(distance_sql("scored_examples", extra, "pred_lateness_s")).toPandas()
+    _print_distance(dist)
 
     importance = sorted(
-        zip(feature_columns(), model.feature_importances_, strict=True),
+        zip(feature_columns(exclude), model.feature_importances_, strict=True),
         key=lambda p: -p[1],
     )
     print("feature importance (share of the model's gain):")
@@ -223,6 +262,57 @@ def _summarize(daily: Any, name: str) -> dict[str, Any]:
             f"{name} minus {other}: {100 * gain:+.2f} points (interval {100 * glo:+.2f} to {100 * ghi:+.2f})"
         )
     return report
+
+
+def _print_transit(daily: Any) -> dict[str, float]:
+    """Transit app's benchmark: share inside its window per group, overall = plain average of the groups."""
+
+    import pandas as pd
+
+    for c in ("n", "n_in_window"):
+        daily[c] = pd.to_numeric(daily[c], errors="coerce").astype("float64")
+    names = bucket_names(TRANSIT_WINDOWS)
+    print("Transit app benchmark (share inside its window, groups by real minutes to arrival):")
+    print(f"{'predictor':12s} " + " ".join(f"{b:>7s}" for b in names) + f" {'overall':>8s}")
+    overall: dict[str, float] = {}
+    for predictor, g in daily.groupby("predictor"):
+        sums = g.groupby("bucket")[["n_in_window", "n"]].sum()
+        shares = [
+            100 * float(sums.loc[b, "n_in_window"] / sums.loc[b, "n"])
+            if b in sums.index
+            else float("nan")
+            for b in names
+        ]
+        overall[predictor] = sum(shares) / len(shares)
+        print(
+            f"{predictor:12s} "
+            + " ".join(f"{x:7.1f}" for x in shares)
+            + f" {overall[predictor]:8.1f}"
+        )
+    return {k: round(v, 1) for k, v in overall.items()}
+
+
+def _print_distance(dist: Any) -> None:
+    """Average and 90th-percentile error by how far ahead the bus really was (same rows for everyone)."""
+
+    import pandas as pd
+
+    for c in ("n", "mae_s", "p90_s", "avg_stops_ahead"):
+        dist[c] = pd.to_numeric(dist[c], errors="coerce").astype("float64")
+    print("error by real minutes until arrival (average s / 90th percentile s):")
+    preds = sorted(dist["predictor"].unique())
+    print(f"{'minutes':>8s} {'stops':>6s} {'rows':>9s} " + " ".join(f"{p:>14s}" for p in preds))
+    order = {f"{lo}-{hi}": i for i, (lo, hi) in enumerate(DISTANCE_BANDS)}
+    for band in sorted(dist["band"].unique(), key=lambda b: order[b]):
+        rows = dist[dist["band"] == band].set_index("predictor")
+        cells = " ".join(
+            f"{rows.loc[p, 'mae_s']:6.0f} /{rows.loc[p, 'p90_s']:5.0f}"
+            if p in rows.index
+            else f"{'':>14s}"
+            for p in preds
+        )
+        first = rows.iloc[0]
+        print(f"{band:>8s} {first['avg_stops_ahead']:6.1f} {int(first['n']):9d} {cells}")
 
 
 def _log_mlflow(

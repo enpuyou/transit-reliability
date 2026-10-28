@@ -136,3 +136,54 @@ def test_scoreboard_can_carry_model_columns_without_changing_baselines() -> None
         "t", {"m": "sched + pred_lateness_s"}, "pred_lateness_s"
     )
     assert scoreboard_sql("t") == scoreboard_sql("t", None, "")
+
+
+def test_transit_benchmark_windows_follow_the_published_table() -> None:
+    from transit_reliability.ml.scoring import TRANSIT_WINDOWS, bucket_names
+
+    assert bucket_names(TRANSIT_WINDOWS) == ("0-3", "3-6", "6-10", "10-15")
+    # 0-3 min: 30 s early to 1.5 min late; 10-15 min: 1.5 min early to 4.5 min late
+    assert within_window(2.0, -30, TRANSIT_WINDOWS) is True
+    assert within_window(2.0, -31, TRANSIT_WINDOWS) is False
+    assert within_window(2.0, 90, TRANSIT_WINDOWS) is True
+    assert within_window(12.0, 270, TRANSIT_WINDOWS) is True
+    assert within_window(12.0, 271, TRANSIT_WINDOWS) is False
+    assert within_window(20.0, 0, TRANSIT_WINDOWS) is None  # nothing past 15 minutes
+    # stricter than WMATA at the same distance
+    assert within_window(4.0, -80) is True and within_window(4.0, -80, TRANSIT_WINDOWS) is False
+
+
+def test_scoreboard_can_sort_by_real_minutes_and_distance_table_keeps_all_rows() -> None:
+    from transit_reliability.ml.scoreboard import distance_sql, scoreboard_sql
+    from transit_reliability.ml.scoring import TRANSIT_WINDOWS
+
+    actual = scoreboard_sql("t", None, "", TRANSIT_WINDOWS, "actual")
+    assert "(actual - t) / 60.0" in actual and "'6-10'" in actual
+    assert "(pred - t) / 60.0" in scoreboard_sql("t")
+    dist = distance_sql("t")
+    assert "window" not in dist.lower() and "'30-60'" in dist
+    assert dist.count("WHERE hist_delay_mean_s IS NOT NULL AND hist_n >= 5 AND kcm_has_bus") == 1
+
+
+def test_feature_groups_can_be_left_out_for_ablations() -> None:
+    from transit_reliability.ml.train import FEATURE_GROUPS, feature_columns
+
+    full = feature_columns()
+    without = feature_columns(("previous bus at the target stop",))
+    assert set(full) - set(without) == set(FEATURE_GROUPS["previous bus at the target stop"])
+    with pytest.raises(ValueError):
+        feature_columns(("no such group",))
+
+
+def test_previous_bus_comes_only_from_reports_published_before_the_moment() -> None:
+    import datetime as dt
+
+    from transit_reliability.audit.catalog import ml_examples
+    from transit_reliability.ml.arrival_examples import arrival_examples_sql
+
+    sql = arrival_examples_sql("transit", dt.date(2026, 10, 20))
+    assert (
+        "p.visible_at <= t.as_of AND p.actual <= t.as_of" in sql and "p.trip_id <> t.trip_id" in sql
+    )
+    conditions = " ".join(str(c.sql) for c in ml_examples("transit", "2026-10-20"))
+    assert "prev_bus_visible_at > as_of" in conditions and "prev_bus_age_s < 0" in conditions

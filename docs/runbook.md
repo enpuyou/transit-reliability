@@ -153,3 +153,9 @@ renewed in a browser; scheduled jobs and the GitHub workflows (which use their o
 
 xgb_a, 2.0 M training rows by 22 features, 4 CPU serverless: 318 s total including loading 6.5 M rows into
 pandas and scoring 4.0 M test rows; early stopping at 432 trees (second run; the first stopped at 549).
+
+## 60-minute training table and ablation (2026-10-27)
+
+Rebuilding `arrival_examples` for 14 days with the previous-bus and typical-change columns and a 60-minute
+horizon: 425 s of compute, 14.9 M rows. Four sequential training tasks (2.0 M sampled training rows, 4.0 M test
+rows scored each): 294 s, 363 s, 310 s, 339 s.

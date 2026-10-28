@@ -1421,3 +1421,9 @@ databricks jobs get-run-output <TASK run id> --profile enpu     # "logs" holds t
 Look for: the score table (window score, interval, average error per predictor), the feature importance, and
 `stopped at N trees`. A run takes about 5 minutes. Runs are recorded in MLflow (experiment
 `/Users/youenpu@gmail.com/transit_arrival_time`). Check that the model row count is close to the baselines'.
+
+Ablation (leave a feature group out): add `"--name", "xgb_no_prev", "--exclude", "previous bus at the target stop"`
+to the task parameters. Group names are the keys of `FEATURE_GROUPS` in `ml/train.py`. Chain several tasks with
+`depends_on` so they run one after another (they all write `transit_ml.model_predictions`, one `model_name` each).
+The output prints three tables: the agency window score with a day-resampled interval, the Transit app score, and
+the error by distance. Look for a gap between the control and the variant larger than the interval.

@@ -23,6 +23,11 @@ NO PEEKING (the "as of t" rule). Every feature comes from information that had b
 - history: only service dates BEFORE this one, at three levels of detail, each with its count of past
   observations: this stop in a 6-hour band (`hist_*`), this stop in the same clock hour (`hist_hour_*`), and
   this exact scheduled trip at this stop (`hist_trip_*`, the thinnest but the most alike);
+- the previous bus at the target stop (`prev_bus_*`): the latest earlier trip of the same route and direction
+  that had already reached that stop AND whose arrival report had been published by `as_of`;
+- "typical change" (`hist_drift_s`, `hist_trip_drift_s`): past-day lateness at the target stop minus past-day
+  lateness at the bus's current stop (a negative value means buses usually win time back between them: the
+  schedule padding that OneBusAway's slack rule encodes by hand);
 - weather: the last COMPLETE hour before `as_of`.
 Freshness of the agency's prediction (`kcm_age_s`) is time since it was last confirmed, never below zero: a
 negative value would say "this prediction stayed unchanged for N more seconds after the moment", which is the
@@ -38,7 +43,7 @@ from transit_reliability.gtfs_static.gold_segments import band_sql, day_type_sql
 
 TABLE = "arrival_examples"
 GRID_S = 360  # one moment every 6 minutes
-HORIZON_MAX_S = 2400  # targets up to 40 minutes ahead
+HORIZON_MAX_S = 3600  # targets up to 60 minutes ahead (40 until 2026-10-27)
 MAX_WIDTH_S = 60  # label quality: arrival interval at most this wide
 STATE_WIDTH_S = 180  # earlier stops used as "where the bus is now" may be a little looser
 HISTORY_DAYS = 28
@@ -72,16 +77,25 @@ def arrival_examples_sql(prefix: str, day: dt.date) -> str:
     moments AS (
       SELECT DISTINCT t.trip_id, t.as_of FROM targets t JOIN firstpub f ON f.trip_id = t.trip_id WHERE f.first_published <= t.as_of),
     known AS (
-      SELECT m.trip_id, m.as_of, p.stop_sequence AS last_seq, p.delay_s, p.actual AS last_actual, p.sched AS last_sched, p.visible_at,
+      SELECT m.trip_id, m.as_of, p.stop_sequence AS last_seq, p.stop_id AS last_stop_id, p.delay_s, p.actual AS last_actual, p.sched AS last_sched, p.visible_at,
              row_number() OVER (PARTITION BY m.trip_id, m.as_of ORDER BY p.stop_sequence DESC) AS rn
       FROM moments m JOIN visits p
         ON p.trip_id = m.trip_id AND p.visible_at <= m.as_of AND p.actual <= m.as_of AND p.width_s <= {STATE_WIDTH_S}),
     state AS (
       SELECT trip_id, as_of,
              max(CASE WHEN rn = 1 THEN last_seq END) AS last_seq, max(CASE WHEN rn = 1 THEN delay_s END) AS delay_now_s,
+             max(CASE WHEN rn = 1 THEN last_stop_id END) AS last_stop_id,
              max(CASE WHEN rn = 1 THEN last_actual END) AS last_actual, max(CASE WHEN rn = 1 THEN last_sched END) AS last_sched,
              max(CASE WHEN rn = 1 THEN visible_at END) AS state_visible_at, max(CASE WHEN rn = 2 THEN delay_s END) AS delay_prev_s
       FROM known WHERE rn <= 2 GROUP BY trip_id, as_of),
+    prev_all AS (
+      SELECT t.trip_id, t.stop_sequence, t.as_of, p.delay_s AS prev_delay_s, p.actual AS prev_actual,
+             p.sched AS prev_sched, p.visible_at AS prev_visible_at,
+             row_number() OVER (PARTITION BY t.trip_id, t.stop_sequence, t.as_of ORDER BY p.actual DESC) AS rn
+      FROM targets t JOIN visits p
+        ON p.route_id = t.route_id AND p.direction_id <=> t.direction_id AND p.stop_id = t.stop_id AND p.trip_id <> t.trip_id
+       AND p.visible_at <= t.as_of AND p.actual <= t.as_of AND p.actual >= t.as_of - 3600 AND p.width_s <= {STATE_WIDTH_S}),
+    prev AS (SELECT * FROM prev_all WHERE rn = 1),
     kcm_all AS (
       SELECT t.trip_id, t.stop_sequence, t.as_of, s.vehicle_id, coalesce(s.trip_schedule_relationship, 0) AS trip_rel,
              CAST(s.arrival_time AS DOUBLE) AS kcm_pred, CAST(s.last_seen AS DOUBLE) AS last_seen, CAST(s.first_seen AS DOUBLE) AS first_seen,
@@ -121,7 +135,13 @@ def arrival_examples_sql(prefix: str, day: dt.date) -> str:
            timestamp_seconds(k.kcm_pred) AS kcm_pred_ts, k.kcm_pred - t.sched AS kcm_delay_s, greatest(0, t.as_of - k.last_seen) AS kcm_age_s,
            (k.vehicle_id IS NOT NULL AND k.vehicle_id <> '') AS kcm_has_bus, (k.trip_rel = 3) AS kcm_canceled,
            h.hist_delay_mean_s, h.hist_n, ht.hist_trip_delay_mean_s, ht.hist_trip_n,
-           hh.hist_hour_delay_mean_s, hh.hist_hour_n, w.weather_class AS weather_prev_hour,
+           hh.hist_hour_delay_mean_s, hh.hist_hour_n,
+           h.hist_delay_mean_s - hl.hist_delay_mean_s AS hist_drift_s,
+           ht.hist_trip_delay_mean_s - lt.hist_trip_delay_mean_s AS hist_trip_drift_s,
+           least(ht.hist_trip_n, lt.hist_trip_n) AS hist_trip_drift_n,
+           pb.prev_delay_s AS prev_bus_delay_s, t.as_of - pb.prev_actual AS prev_bus_age_s,
+           t.sched - pb.prev_sched AS prev_bus_sched_gap_s, timestamp_seconds(pb.prev_visible_at) AS prev_bus_visible_at,
+           w.weather_class AS weather_prev_hour,
            timestamp_seconds(st.state_visible_at) AS state_visible_at, timestamp_seconds(k.first_seen) AS kcm_first_seen, h.hist_last_day,
            ht.hist_trip_last_day, hh.hist_hour_last_day
     FROM targets t
@@ -132,6 +152,10 @@ def arrival_examples_sql(prefix: str, day: dt.date) -> str:
     LEFT JOIN hist_trip ht ON ht.trip_id = t.trip_id AND ht.stop_id = t.stop_id AND ht.day_type = {day_type_sql("t.service_date")}
     LEFT JOIN hist_hour hh ON hh.route_id = t.route_id AND hh.stop_id = t.stop_id AND hh.day_type = {day_type_sql("t.service_date")}
          AND hh.hr = hour(from_utc_timestamp(timestamp_seconds(t.sched), 'America/Los_Angeles'))
+    LEFT JOIN hist hl ON hl.route_id = t.route_id AND hl.stop_id = st.last_stop_id
+         AND hl.band = {band_sql("hour(from_utc_timestamp(timestamp_seconds(t.sched), 'America/Los_Angeles'))")} AND hl.day_type = {day_type_sql("t.service_date")}
+    LEFT JOIN hist_trip lt ON lt.trip_id = t.trip_id AND lt.stop_id = st.last_stop_id AND lt.day_type = {day_type_sql("t.service_date")}
+    LEFT JOIN prev pb ON pb.trip_id = t.trip_id AND pb.stop_sequence = t.stop_sequence AND pb.as_of = t.as_of
     LEFT JOIN wx w ON w.hour_start = date_trunc('HOUR', timestamp_seconds(t.as_of) - INTERVAL 1 HOUR)
     WHERE st.delay_now_s IS NOT NULL AND t.stop_sequence > st.last_seq"""
 

@@ -86,3 +86,55 @@ average error. The exact-trip and same-hour columns took 2.5% and 2.1% of the mo
 bus right now (57%) and one stop earlier (23%) still carry the prediction. The earlier experiment (history alone,
 no live lateness) did show the exact trip as the best history; here the live lateness already holds most of that
 information. With only 4 past observations per trip this may improve as weekdays accumulate (unverified).
+
+## 2026-10-27 R3 step 3: ablation on the 60-minute table, plus the Transit app score and error by distance
+
+Training table rebuilt with targets up to 60 minutes ahead (14.9 M rows, 14 days; zero leak-check hits) and two new
+input groups. Four models, same split (train Oct 14-20, tune Oct 21-22, test Oct 23-26), same 2.0 M sampled
+training rows and settings; the only difference is which input groups each model sees. All scored by the same
+scoreboard rows. `xgb_v2b` is the control (inputs of `xgb_v2` on the new table).
+
+| Model (inputs) | WMATA window score | Average miss | Transit app score (average of 4 groups) |
+|---|---|---|---|
+| `xgb_v2b` (no new groups) | 90.6% [90.0, 91.0] | 81.4 s | 72.9 |
+| `xgb_no_drift` (adds previous bus) | 90.8% [90.2, 91.3] | 80.7 s | 73.4 |
+| `xgb_no_prev` (adds typical change) | 93.7% [93.3, 94.0] | 73.6 s | 77.6 |
+| **`xgb_v3` (adds both)** | **93.6% [93.2, 94.0]** | **73.6 s** | **77.3** |
+| Stays as late as now | 86.0% [85.1, 87.4] | 98.8 s | 69.2 |
+| Agency (KCM) | 85.2% [84.1, 87.0] | 98.2 s | 64.2 |
+| Historical average | 70.0% | 142.9 s | 43.7 |
+| Timetable | 66.5% | 170.9 s | 48.5 |
+
+`xgb_v3` minus agency: +8.40 points [+6.58, +9.56]; minus "stays as late as now": +7.66 [+6.27, +8.55].
+
+**What each new group did.**
+- **Typical change since the bus's current stop** (past days' lateness at the target stop minus past days'
+  lateness at the bus's current stop; the data version of OneBusAway's slack rule): +3.0 points. This is the whole
+  gain. Leaving it out drops the score to the control's level.
+- **Previous bus at the target stop** (its lateness there, how long ago, its schedule gap): **no measurable gain**
+  (+0.2 points with the other group missing, -0.1 with it present; inside the noise). TriMet's report likewise
+  found no significant gain from this family of inputs.
+
+**Error by how far away the bus really was** (average miss in seconds, same rows for every predictor; the 90th
+percentile is in the job output):
+
+| Minutes until arrival | Typical stops ahead | Rows | Agency | Stays as late as now | `xgb_v3` |
+|---|---|---|---|---|---|
+| 0-3 | 2.9 | 555 k | 63 | 48 | **33** |
+| 3-6 | 5.8 | 510 k | 87 | 71 | **50** |
+| 6-10 | 9.0 | 596 k | 103 | 89 | **64** |
+| 10-15 | 13.0 | 633 k | 116 | 106 | **79** |
+| 15-30 | 20.7 | 1.18 M | 136 | 135 | **103** |
+| 30-60 | 34.6 | 483 k | 176 | 195 | **139** |
+
+Reading: error grows with distance for everyone (the model 33 s at under 3 minutes to 139 s at 30-60). The model
+leads at every distance; its share of the agency's error shrinks from about half near (33 vs 63) to about
+four-fifths far (139 vs 176). Past 30 minutes "stays as late as now" is WORSE than the agency (195 vs 176 s),
+which is the "drifts on longer legs" the trade literature describes. Neither public benchmark scores beyond 15
+(Transit) or 30 (WMATA) minutes, so the last two rows have no public yardstick.
+
+**Cautions.** Four test days (one with the agency feed outage), one random seed per model, intervals from
+resampling four days. The "typical change" gain is large enough to hold up under that, but the exact size is not
+precise. Transit's score uses its own rule of sorting by real minutes to arrival; the figure is our
+re-implementation from its README, not run through Transit's code (unverified). Weather, route and the other
+groups have not been ablated yet.
