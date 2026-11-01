@@ -382,6 +382,23 @@ first page (114,599 of 295,554 input rows), so the reference was starved. Before
 pipeline, confirm the comparison's inputs are complete (compare the row count you received with
 `manifest.total_row_count`). The helper now follows every page and asserts the count.
 
+### A job that says SUCCESS can still have trained on empty inputs
+
+2026-10-31: seven training runs all reported SUCCESS, but the full model scored 87.8% instead of the earlier
+93.6%. The cause was in the data, not the run: the daily job (still on the old code, because the new code had not
+been deployed to prod) had rebuilt the newest days of `arrival_examples` without the new columns, so every row
+from 2026-10-26 had those inputs empty, and the test window used those days. Check a training table before
+trusting a result from it:
+
+```sql
+SELECT service_date, avg(CASE WHEN hist_drift_s IS NULL THEN 1 ELSE 0 END) AS share_empty
+FROM workspace.transit_ml.arrival_examples GROUP BY 1 ORDER BY 1;
+```
+
+The general lesson: a scheduled job and a one-off job that write the same table must run the same code version, or
+the scheduled one quietly undoes the one-off's work. Deploy first, then rebuild, then train. When a result looks
+much worse than before, compare the inputs of the two runs before blaming the model.
+
 ### Lessons that generalize
 
 - **Look at the data, not the status.** Two of the bugs reported success.

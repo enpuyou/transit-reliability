@@ -145,6 +145,8 @@ def run(
     name: str = DEFAULT_NAME,
     train_rows: int = 2_000_000,
     exclude: tuple[str, ...] = (),
+    seed: int = 0,
+    last_day: str | None = None,
 ) -> None:
     import xgboost as xgb
 
@@ -155,11 +157,13 @@ def run(
             f"SELECT DISTINCT service_date FROM {examples} WHERE service_date <= {COMPLETE_DAY}"
         ).collect()
     ]
-    # the first day is a partial day and has no history, so it is not used
-    train_d, valid_d, test_d = split_days(sorted(complete)[1:])
+    # the first day is a partial day and has no history, so it is not used; `last_day` stops the
+    # test before days whose table rows were built by older code without the newer inputs
+    days = [d for d in sorted(complete)[1:] if last_day is None or d.isoformat() <= last_day]
+    train_d, valid_d, test_d = split_days(days)
     print(f"{name}: train {train_d[0]}..{train_d[-1]}, tune {valid_d}, test {test_d}")
 
-    train = _load(spark, examples, train_d, train_rows, 0)
+    train = _load(spark, examples, train_d, train_rows, seed)
     valid = _load(spark, examples, valid_d, 500_000, 1)
     test = _load(spark, examples, test_d, None, 2)
     print(f"rows: train {len(train)}, tune {len(valid)}, test {len(test)}")
@@ -179,7 +183,7 @@ def run(
         enable_categorical=True,
         early_stopping_rounds=30,
         n_jobs=-1,
-        random_state=0,
+        random_state=seed,
     )
     model.fit(x_train, train[TARGET], eval_set=[(x_valid, valid[TARGET])], verbose=50)
     print(f"stopped at {model.best_iteration + 1} trees")

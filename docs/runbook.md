@@ -159,3 +159,8 @@ pandas and scoring 4.0 M test rows; early stopping at 432 trees (second run; the
 Rebuilding `arrival_examples` for 14 days with the previous-bus and typical-change columns and a 60-minute
 horizon: 425 s of compute, 14.9 M rows. Four sequential training tasks (2.0 M sampled training rows, 4.0 M test
 rows scored each): 294 s, 363 s, 310 s, 339 s.
+
+## Ablation round (2026-10-31)
+
+Eight sequential training tasks (2.0 M sampled training rows, about 4.1 M test rows each): 188 to 278 s per task,
+30.1 minutes in total.

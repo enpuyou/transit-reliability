@@ -801,6 +801,14 @@ behind me gave an empty reply" / "secure handshake with that server failed"), so
 fault, not our Worker. It tripped `bronze_vehicle_positions_snapshots_in_a_full_hour` (97 against a minimum of 120)
 in the 18:12 UTC `hourly_checks` run. Not recoverable. See it in Cloudflare: Workers & Pages, transit-collector, Logs.
 
+2026-10-28 09:59:54 to 10:55:09 UTC (2:59 to 3:55 am Pacific): the agency's vehicle feed returned the same stale snapshot
+for 55 minutes. Our Worker kept landing files (the landing folder has no gap), but bronze shows 9 distinct snapshots in the
+10:00 hour instead of about 180, because snapshots are counted by the feed's own header time. It failed
+`bronze_vehicle_positions_longest_gap_seconds_6h` (3,315 s against 900) and, for the 10:00 hour,
+`..._snapshots_in_a_full_hour` for all three feeds, so `hourly_checks` was red from 11:12 to 15:12 UTC and went green on its
+own at 16:12 when the gap left the 6-hour window. Not recoverable. To tell "collector missed pulls" from "agency froze":
+list the day's landing files (no gaps means the collector ran) and compare with distinct `feed_header_ts` in bronze.
+
 Known gaps: 2026-10-13 23:30 to 23:32 UTC (3 trip-update runs lost during a rolled-back
 split-Worker attempt); 2026-10-14 02:45 to 02:51 and 2026-10-15 17:01 to 17:06 UTC (about 5
 minutes each, whole Worker; cause not found); 2026-10-14 08:00 and 14:00 UTC (1 minute each). A Worker deploy during a run's 40 s wait also cancels that run, so
@@ -1417,6 +1425,12 @@ databricks jobs submit --no-wait --profile enpu --json '{
 }'
 databricks jobs get-run-output <TASK run id> --profile enpu     # "logs" holds the printed scoreboard
 ```
+
+Options: `--exclude "<group name>"` leaves a feature group out (ablation), `--seed N` changes the training-row
+sample and XGBoost's randomness (default 0), `--last-day YYYY-MM-DD` stops the data at that day (use it when the
+newest days of the table were built by older code; first check that no inputs are empty with the query in
+`docs/databricks_guide.md` section 8). Chain several runs as sequential tasks (`depends_on`) in one `jobs submit`:
+parallel runs could collide on the shared predictions table. Eight runs took 30 minutes in total (2026-10-31).
 
 Look for: the score table (window score, interval, average error per predictor), the feature importance, and
 `stopped at N trees`. A run takes about 5 minutes. Runs are recorded in MLflow (experiment

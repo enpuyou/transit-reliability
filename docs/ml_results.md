@@ -138,3 +138,36 @@ resampling four days. The "typical change" gain is large enough to hold up under
 precise. Transit's score uses its own rule of sorting by real minutes to arrival; the figure is our
 re-implementation from its README, not run through Transit's code (unverified). Weather, route and the other
 groups have not been ablated yet.
+
+## 2026-10-31 R3 step 4: finishing the ablation, and one invalid round
+
+Test window 2026-10-22 to 10-25 (the last four days built with all the inputs), tune 10-20 and 10-21, train
+10-15 to 10-19, 2.0 M sampled training rows. Window score = share of predictions inside the WMATA window; the
+agency scores 85.2 and "stays as late as now" 85.8 on the same rows. Transit score: agency 64.6, persistence 69.4.
+
+| Run | Window score % | 95% interval | Average miss (s) | Transit score |
+|---|---|---|---|---|
+| Full model, seed 0 | 93.5 | 93.2 to 93.8 | 74.6 | 78.5 |
+| Full model, seed 1 | 93.5 | 93.2 to 93.8 | 74.8 | 78.1 |
+| Full model, seed 2 | 93.5 | 93.2 to 93.8 | 74.8 | 78.1 |
+| Without route | 93.4 | 93.0 to 93.8 | 75.2 | 78.2 |
+| Without weather | 93.4 | 93.1 to 93.8 | 74.9 | 77.9 |
+| Without time and schedule | 93.3 | 92.9 to 93.7 | 75.4 | 78.4 |
+| Without history (past days only) | 93.6 | 93.3 to 93.9 | 74.5 | 78.2 |
+| Without "where the bus is now" | 73.1 | 72.5 to 74.0 | 127.8 | 53.7 |
+
+Reading. Three seeds give the same 93.5, so the result is not a lucky draw (the seed changes the 2.0 M training
+rows chosen and XGBoost's own randomness; the test rows are the same each time). Taking out route, weather, time
+of day or history moves the score by 0.1 to 0.2 points, inside the intervals: none of them is needed once the
+bus's current lateness and the typical change since its current stop are in. Taking out "where the bus is now"
+drops the model below the agency (73.1 vs 85.2): everything else is a correction to that. Together with the
+2026-10-27 ablation (typical change +3.0 points, previous bus nothing) the model is, in effect, "how late is it now,
+plus how much buses on this trip usually gain or lose from here". Not tested: removing two groups at once (the
+others may cover for each other), weekends alone, buses that just started their trip.
+
+**Invalid round, same day.** A first set of seven runs used test days 10-27 to 10-30 and scored 87.8 for the full
+model. Those days had every history, typical-change and previous-bus input empty (checked: 100% null from
+2026-10-26): the daily job in prod still runs the old code (the prod deploy was refused by the permission check),
+and it rebuilt those days without the new columns. A run reporting SUCCESS hid this. Those numbers are not results.
+Consequence: `arrival_examples` cannot reproduce the 2026-10-27 test window (10-26 was rebuilt by old code); the
+stored `model_predictions` for that run are intact.

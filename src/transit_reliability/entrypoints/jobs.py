@@ -390,12 +390,22 @@ def train_ml_arrival_model() -> None:
         "--exclude", default="", help="feature groups to leave out, comma separated"
     )
     parser.add_argument("--train-rows", type=int, default=2_000_000)
+    parser.add_argument("--seed", type=int, default=0, help="row sample and XGBoost randomness")
+    parser.add_argument("--last-day", default=None, help="newest day to use, YYYY-MM-DD")
     args = parser.parse_args()
 
     from transit_reliability.ml.train import run
 
     exclude = tuple(g for g in args.exclude.split(",") if g)
-    run(_spark_session(), args.schema_prefix, args.name, args.train_rows, exclude)
+    run(
+        _spark_session(),
+        args.schema_prefix,
+        args.name,
+        args.train_rows,
+        exclude,
+        args.seed,
+        args.last_day,
+    )
 
 
 def build_gold_trip_delivery() -> None:
