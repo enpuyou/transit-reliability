@@ -171,3 +171,19 @@ model. Those days had every history, typical-change and previous-bus input empty
 and it rebuilt those days without the new columns. A run reporting SUCCESS hid this. Those numbers are not results.
 Consequence: `arrival_examples` cannot reproduce the 2026-10-27 test window (10-26 was rebuilt by old code); the
 stored `model_predictions` for that run are intact.
+
+## 2026-11-01 R3 step 5: new test days, after the prod deploy and table rebuild
+
+After the prod deploy, `arrival_examples` was rebuilt from 2026-10-26 with the new code (every input populated:
+under 1% empty history inputs, 0 inputs from after their moment). Trained on 2026-10-14 to 10-24, tuned on 10-25 and
+10-26, tested on 10-27 to 10-30, days no earlier model has seen. Agency 84.6%, "stays as late as now" 85.1%.
+
+| Run | Window score % | 95% interval | Average miss (s) | Transit score |
+|---|---|---|---|---|
+| Full model | 94.0 | 93.7 to 94.2 | 73.8 | 80.1 |
+| Without "typical change" | 91.2 | 90.9 to 91.4 | 80.6 | 73.2 |
+
+The typical-change input is worth 2.8 points here (3.0 on the earlier days), so that finding holds on new days.
+The full model leads the agency by 9.4 points and "stays as late as now" by 8.9 (Transit score 80.1 vs 64.5 and
+69.2). One seed each; the earlier three-seed check showed no spread. Rebuild: 175 s for the examples and 24 s for
+the baseline scores (5 days).

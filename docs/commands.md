@@ -1401,9 +1401,24 @@ FROM workspace.transit_ml.baseline_scores_daily GROUP BY 1, 2 ORDER BY 2, 1;
 ```
 
 ```bash
-# rebuild the training table from a date (after changing its SQL), as a one-off run of the silver job step
-databricks bundle run silver_job -t prod --profile enpu --only ml_examples,ml_baseline_scores
+# the daily job only recomputes the last 2 days. To rebuild older days after changing the SQL, DEPLOY FIRST
+# (databricks bundle deploy -t prod --profile enpu), then submit a one-off run of the same wheel with a start date.
+# `bundle run silver_job --only ml_examples` would not rebuild old days: that task has no start-date parameter.
+databricks jobs submit --no-wait --profile enpu --json '{
+  "run_name": "rebuild-ml-examples",
+  "tasks": [
+    {"task_key": "ml_examples", "environment_key": "default", "python_wheel_task": {"package_name": "transit_reliability",
+      "entry_point": "build_ml_arrival_examples", "parameters": ["--schema-prefix", "transit", "--rebuild-from", "2026-10-26"]}},
+    {"task_key": "ml_baseline_scores", "depends_on": [{"task_key": "ml_examples"}], "environment_key": "default",
+      "python_wheel_task": {"package_name": "transit_reliability", "entry_point": "build_ml_baseline_scores",
+      "parameters": ["--schema-prefix", "transit"]}}],
+  "environments": [{"environment_key": "default", "spec": {"environment_version": "3", "dependencies":
+    ["/Workspace/Users/<you>/.bundle/transit-reliability/prod/artifacts/.internal/transit_reliability-0.1.0-py3-none-any.whl"]}}]
+}'
 ```
+
+Measured 2026-11-01: rebuilding 5 days (Oct 26 to 31) took 175 s for the examples and 24 s for the baseline scores.
+Check afterwards that no input is empty (query in `docs/databricks_guide.md` section 8).
 
 The seven `ml_examples_*` daily checks fail the build if any feature is published after its moment.
 
