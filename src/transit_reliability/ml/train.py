@@ -16,6 +16,7 @@ them stops falling), the newest days are the test, touched once. Scoring goes th
 import datetime as dt
 from typing import Any
 
+from transit_reliability.ml.models import fit_predict
 from transit_reliability.ml.scoreboard import (
     COMPLETE_DAY,
     DISTANCE_BANDS,
@@ -147,9 +148,8 @@ def run(
     exclude: tuple[str, ...] = (),
     seed: int = 0,
     last_day: str | None = None,
+    kind: str = "xgboost",
 ) -> None:
-    import xgboost as xgb
-
     examples = f"workspace.{prefix}_ml.arrival_examples"
     complete = [
         r["service_date"]
@@ -171,24 +171,10 @@ def run(
     x_train, cats = to_matrix(train, None, exclude)
     x_valid, _ = to_matrix(valid, cats, exclude)
     x_test, _ = to_matrix(test, cats, exclude)
-    model = xgb.XGBRegressor(
-        objective="reg:absoluteerror",  # median-style: a few very late buses do not dominate
-        n_estimators=1500,
-        learning_rate=0.05,
-        max_depth=8,
-        min_child_weight=50,
-        subsample=0.8,
-        colsample_bytree=0.8,
-        tree_method="hist",
-        enable_categorical=True,
-        early_stopping_rounds=30,
-        n_jobs=-1,
-        random_state=seed,
-    )
-    model.fit(x_train, train[TARGET], eval_set=[(x_valid, valid[TARGET])], verbose=50)
-    print(f"stopped at {model.best_iteration + 1} trees")
+    fit = fit_predict(kind, x_train, train[TARGET], x_valid, valid[TARGET], x_test, seed)
+    print(f"{kind}: kept {fit.rounds} rounds")
 
-    test["pred_lateness_s"] = model.predict(x_test)
+    test["pred_lateness_s"] = fit.pred
     test["model_name"] = name
     out = test[[*KEYS, "as_of_s", "model_name", "pred_lateness_s"]]
     preds = f"workspace.{prefix}_ml.model_predictions"
@@ -216,14 +202,15 @@ def run(
     dist = spark.sql(distance_sql("scored_examples", extra, "pred_lateness_s")).toPandas()
     _print_distance(dist)
 
+    names = feature_columns(exclude)
     importance = sorted(
-        zip(feature_columns(exclude), model.feature_importances_, strict=True),
-        key=lambda p: -p[1],
+        zip(names, fit.importance or [0.0] * len(names), strict=True), key=lambda p: -p[1]
     )
-    print("feature importance (share of the model's gain):")
-    for col, imp in importance[:12]:
-        print(f"  {col:24s} {imp:.3f}")
-    _log_mlflow(model, x_test, report, name, train_d, valid_d, test_d, importance)
+    if fit.importance:
+        print("feature importance (share of the model's gain):")
+        for col, imp in importance[:12]:
+            print(f"  {col:24s} {imp:.3f}")
+    _log_mlflow(kind, fit.rounds, report, name, train_d, valid_d, test_d, importance)
     print("RESULT_JSON " + str(report))
 
 
@@ -320,8 +307,8 @@ def _print_distance(dist: Any) -> None:
 
 
 def _log_mlflow(
-    model: Any,
-    x_test: Any,
+    kind: str,
+    rounds: int,
     report: dict[str, Any],
     name: str,
     train_d: list[dt.date],
@@ -340,7 +327,8 @@ def _log_mlflow(
                     "train_days": f"{train_d[0]}..{train_d[-1]}",
                     "tune_days": ",".join(map(str, valid_d)),
                     "test_days": ",".join(map(str, test_d)),
-                    "trees": model.best_iteration + 1,
+                    "model_kind": kind,
+                    "rounds_kept": rounds,
                     "features": len(importance),
                 }
             )

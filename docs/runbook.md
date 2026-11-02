@@ -164,3 +164,10 @@ rows scored each): 294 s, 363 s, 310 s, 339 s.
 
 Eight sequential training tasks (2.0 M sampled training rows, about 4.1 M test rows each): 188 to 278 s per task,
 30.1 minutes in total.
+
+## Other model families (2026-11-01)
+
+Same 2.0 M training rows, 4.1 M test rows scored, 4 CPU serverless. LightGBM: 302 s (162 trees). Small neural
+network (PyTorch CPU, installs from pip in the job): 302 s including four passes over the data. XGBoost with the
+same data took 188 to 278 s per run (30 minutes for eight runs). Slice scoring on the SQL warehouse: about 2
+minutes per model.

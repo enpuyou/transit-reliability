@@ -187,3 +187,68 @@ The typical-change input is worth 2.8 points here (3.0 on the earlier days), so 
 The full model leads the agency by 9.4 points and "stays as late as now" by 8.9 (Transit score 80.1 vs 64.5 and
 69.2). One seed each; the earlier three-seed check showed no spread. Rebuild: 175 s for the examples and 24 s for
 the baseline scores (5 days).
+
+## 2026-11-01 R3 step 6: results by slice
+
+`scripts/ml_slices.py <model_name>` scores the model, the agency and "stays as late as now" on the same rows,
+cut four ways. Window score = share of predictions inside the WMATA window (only predictions that land 0 to 30
+minutes away can be sorted, so far-off arrivals count in the average miss, not the window score). Two models:
+`full_c_seed0` (test 10-22 to 10-25: Thursday to Sunday) and `fresh_full` (test 10-27 to 10-30, weekdays).
+
+| Slice | Agency, then model: window score % (`full_c_seed0`) | Same, `fresh_full` |
+|---|---|---|
+| Saturday | 87.0, 93.5 | n/a (no weekend) |
+| Sunday | 87.1, 94.0 | n/a |
+| Weekday | 84.0, 93.4 | 84.6, 94.0 |
+| Bus at its stop 1 to 3 (just started) | 88.2, 94.4 | 87.5, 94.6 |
+| Stop 4 to 10 | 87.3, 94.4 | 86.7, 94.7 |
+| Stop 11 to 25 | 84.9, 93.6 | 84.3, 94.0 |
+| Stop 26 or later | 80.1, 91.4 | 79.8, 92.2 |
+| Night, 0 to 5 am | 87.6, 95.0 | 88.6, 96.2 |
+| Morning, 6 to 9 | 87.0, 94.8 | 85.8, 94.4 |
+| Midday, 10 to 14 | 84.6, 93.4 | 84.3, 94.0 |
+| Evening peak, 3 to 6 pm | 83.0, 91.9 | 81.5, 92.1 |
+| Evening, 7 to 11 pm | 86.8, 94.3 | 86.7, 95.3 |
+
+Average miss in seconds, `fresh_full`: just started (stop 1 to 3) agency 131, "as late as now" 176, model 95;
+stop 26 or later agency 102, 96, model 67.
+
+Reading. The model beats the agency in every slice. Its lead is smaller on weekends (+6.5 and +6.9 points, against
++9.4 on weekdays) because the agency is better then, and smaller for a bus that just started (+6.2 and +7.1). It is
+largest where the agency is weakest: late in the trip (+11.3, +12.4), the evening peak (+8.9, +10.6). On the 14
+busiest routes the model scores 91.2 to 96.3 (`full_c_seed0`) and 91.5 to 96.3 (`fresh_full`); the E Line
+(`102615`) is the hardest for everyone (agency 77.3 and 78.1, model 91.2 and 91.5), so the model's lead there is
+the largest (+13.9, +13.4); route 62 (`100252`) has the smallest lead (+3.9, +5.5). Not done: error bars per
+slice, routes outside the 14 busiest, holidays, and slices where the model is least certain.
+
+## 2026-11-01 R3 step 7: other model families, same inputs, same test days (10-27 to 10-30)
+
+Window score as before. Agency 84.6, "stays as late as now" 85.1; Transit score: agency 64.5, "as late as now" 69.2.
+
+| Model | Window score % | 95% interval | Average miss (s) | Transit score | Median error (s) |
+|---|---|---|---|---|---|
+| XGBoost (`fresh_full`, 184 trees) | 94.0 | 93.7 to 94.2 | 73.8 | 80.1 | 3.4 |
+| LightGBM (`alt_lightgbm`, 162 trees) | 93.9 | 93.6 to 94.1 | 74.0 | 81.6 | 6.6 |
+| Small neural network (`alt_mlp`, kept epoch 1) | 91.5 | 91.3 to 91.8 | 84.0 | 88.4 | 33.8 |
+
+(Median error = actual arrival minus predicted, on predictions under 15 minutes ahead; positive = the bus came
+later than predicted. Measured on `sched_to_go_s` under 900 s.)
+
+Reading. LightGBM ties XGBoost: the same idea with another implementation adds nothing. The network is worse by
+the main measure (2.5 points, 10 more seconds of average miss) and was an untuned first attempt: its error on
+the tuning days was lowest after the first pass over the data (86.2 s) and rose afterwards (90.5, 92.0, 89.1), so
+training was unstable or overfit, and early stopping kept epoch 1. A fairer network needs a lower learning rate,
+more regularisation and several seeds; that was not tried.
+
+**A caution about the Transit score.** The network scores highest on Transit's score (88.4) while being the least
+accurate model by every other measure. Cause: Transit's window tolerates a bus arriving up to 90 s later than
+predicted (for 0 to 3 minutes) but only 30 s earlier, and the network predicts early (median 34 s). A prediction
+that runs early scores better, so the Transit score can be raised by a bias, not by accuracy. Our XGBoost is
+trained to be unbiased (absolute-error loss), so its Transit score is probably a lower bound of what a shifted
+version would get. Treat Transit's number as one view and keep the average miss next to it. Not tested: shifting
+XGBoost's predictions by a fixed number of seconds to see how much of the score is bias.
+
+**A mistake caught on the way.** The first LightGBM and network runs printed scores identical to XGBoost's: the
+option choosing the model never reached the training code (an edit that silently did not apply). They were
+retrained after the fix; a test now checks that every option reaches `run`. Identical scores from supposedly
+different models are the signal to look for.

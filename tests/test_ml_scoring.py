@@ -165,6 +165,62 @@ def test_scoreboard_can_sort_by_real_minutes_and_distance_table_keeps_all_rows()
     assert dist.count("WHERE hist_delay_mean_s IS NOT NULL AND hist_n >= 5 AND kcm_has_bus") == 1
 
 
+def test_slice_scoring_uses_the_same_common_rows_and_carries_the_slice_through() -> None:
+    from transit_reliability.ml.scoreboard import scoreboard_sql, slice_sql
+
+    sql = slice_sql("t", "route_id", {"m": "sched + p"}, "p")
+    assert (
+        "route_id AS slice_key" in sql and "SELECT service_date, slice_key, 'm' AS predictor" in sql
+    )
+    # one base filter, the same one the main scoreboard applies
+    main = scoreboard_sql("t", {"m": "sched + p"}, "p")
+    filt = "WHERE hist_delay_mean_s IS NOT NULL AND hist_n >= 5 AND kcm_has_bus"
+    assert sql.count(filt) == 1 and main.count(filt) == 1
+    assert "slice_key" not in main  # the main scoreboard is unchanged
+
+
+def test_model_kind_must_be_one_we_know() -> None:
+    from transit_reliability.ml.models import MODEL_KINDS, fit_predict
+
+    assert MODEL_KINDS == ("xgboost", "lightgbm", "mlp")
+    with pytest.raises(ValueError, match="unknown model kind"):
+        fit_predict("forest", None, None, None, None, None, 0)
+
+
+def test_training_entry_point_passes_every_option_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    from transit_reliability.entrypoints import jobs
+    from transit_reliability.ml import train
+
+    seen: dict[str, object] = {}
+
+    def fake_run(
+        spark: object,
+        prefix: str,
+        name: str,
+        rows: int,
+        exclude: tuple[str, ...],
+        seed: int,
+        last_day: str | None,
+        kind: str,
+    ) -> None:
+        seen.update(
+            prefix=prefix, name=name, exclude=exclude, seed=seed, last_day=last_day, kind=kind
+        )
+
+    monkeypatch.setattr(train, "run", fake_run)
+    monkeypatch.setattr(jobs, "_spark_session", lambda: None)
+    monkeypatch.setattr(
+        "sys.argv",
+        ["x", "--schema-prefix", "p", "--name", "n", "--exclude", "route", "--seed", "3",
+         "--last-day", "2026-10-30", "--model", "mlp"],
+    )  # fmt: skip
+    jobs.train_ml_arrival_model()
+    assert seen == {
+        "prefix": "p", "name": "n", "exclude": ("route",), "seed": 3,
+        "last_day": "2026-10-30", "kind": "mlp",
+    }  # fmt: skip
+
+
 def test_feature_groups_can_be_left_out_for_ablations() -> None:
     from transit_reliability.ml.train import FEATURE_GROUPS, feature_columns
 

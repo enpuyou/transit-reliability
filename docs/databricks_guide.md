@@ -399,6 +399,16 @@ The general lesson: a scheduled job and a one-off job that write the same table 
 the scheduled one quietly undoes the one-off's work. Deploy first, then rebuild, then train. When a result looks
 much worse than before, compare the inputs of the two runs before blaming the model.
 
+### Two different models, identical scores
+
+2026-11-01: a LightGBM run and a neural-network run both reported exactly the scores of the earlier XGBoost run,
+and the network's log said "stopped at 184 trees". Both jobs showed SUCCESS. The option that chooses the model had
+never been passed on to the training code, so both runs trained XGBoost and saved the results under the new names.
+The cause was a text edit that silently matched nothing (the formatter had reflowed the lines). Lessons: compare a
+new run against a known run before believing it; read the log for the evidence you expect (a network prints
+epochs); and when you script an edit, check that it applied. A test that calls the entry point with every option
+now guards this one.
+
 ### Lessons that generalize
 
 - **Look at the data, not the status.** Two of the bugs reported success.

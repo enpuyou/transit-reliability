@@ -45,14 +45,20 @@ DISTANCE_BANDS = (
 
 
 def _common_rows(
-    examples_table: str, extra_predictors: dict[str, str] | None, extra_columns: str
+    examples_table: str,
+    extra_predictors: dict[str, str] | None,
+    extra_columns: str,
+    slice_expr: str | None = None,
 ) -> str:
     """`WITH base ..., preds ...`: one row per predictor and example, only the rows every predictor can answer."""
 
     preds = {**PREDICTORS, **(extra_predictors or {})}
     extra = f", {extra_columns}" if extra_columns else ""
+    if slice_expr:
+        extra += f", {slice_expr} AS slice_key"
+    keep = "slice_key, " if slice_expr else ""
     union = "\nUNION ALL\n".join(
-        f"SELECT service_date, '{name}' AS predictor, t, actual, stops_to_go, {expr} AS pred FROM base"
+        f"SELECT service_date, {keep}'{name}' AS predictor, t, actual, stops_to_go, {expr} AS pred FROM base"
         for name, expr in preds.items()
     )
     return f"""
@@ -91,6 +97,31 @@ def scoreboard_sql(
            sum(abs(err_s)) AS sum_abs_err, sum(err_s * err_s) AS sum_sq_err, sum(err_s) AS sum_err,
            sum(abs(err_s) / to_go_s) AS sum_abs_pct_err
     FROM scored WHERE bucket IS NOT NULL AND to_go_s > 0 GROUP BY service_date, predictor, bucket"""
+
+
+def slice_sql(
+    examples_table: str,
+    slice_expr: str,
+    extra_predictors: dict[str, str] | None = None,
+    extra_columns: str = "",
+) -> str:
+    """Score by a slice of the rows (weekday or weekend, how far into its trip the bus is, route, hour).
+
+    `slice_expr` is a SQL expression over the training table's columns that names each row's slice. The rows
+    are the same common rows as the main scoreboard, so a slice is a subset of exactly what was scored. Reports,
+    per slice and predictor: the rows, the average miss over all of them (seconds), and the WMATA window score
+    over the rows the window rule can sort (predicted 0 to 30 minutes away).
+    """
+
+    minutes = "(pred - t) / 60.0"
+    return f"""{_common_rows(examples_table, extra_predictors, extra_columns, slice_expr)},
+    scored AS (
+      SELECT slice_key, predictor, actual - pred AS err_s, actual - t AS to_go_s,
+             {bucket_sql(minutes)} AS bucket, {window_sql(minutes, "actual - pred")} AS in_window
+      FROM preds WHERE actual - t > 0)
+    SELECT slice_key, predictor, count(*) AS n, avg(abs(err_s)) AS mae_s,
+           count(bucket) AS n_scorable, avg(CASE WHEN bucket IS NOT NULL THEN in_window END) AS window_share
+    FROM scored GROUP BY slice_key, predictor ORDER BY slice_key, predictor"""
 
 
 def distance_sql(

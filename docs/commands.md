@@ -1447,6 +1447,13 @@ newest days of the table were built by older code; first check that no inputs ar
 `docs/databricks_guide.md` section 8). Chain several runs as sequential tasks (`depends_on`) in one `jobs submit`:
 parallel runs could collide on the shared predictions table. Eight runs took 30 minutes in total (2026-10-31).
 
+`--model xgboost|lightgbm|mlp` picks the model family (default xgboost); for `lightgbm` and `mlp` add `lightgbm`
+and `torch` to the job's `dependencies`. A neural network prints one line per pass over the data
+(`epoch N: tuning-days average miss ...`) and keeps the best; LightGBM and XGBoost print `stopped at N trees`.
+If two different models print identical scores, the option did not arrive: compare against a known run first.
+Score a finished model by slices (day type, how far into its trip the bus is, hour, route):
+`uv run python scripts/ml_slices.py <model_name>` (about 2 minutes; uses the SQL warehouse).
+
 Look for: the score table (window score, interval, average error per predictor), the feature importance, and
 `stopped at N trees`. A run takes about 5 minutes. Runs are recorded in MLflow (experiment
 `/Users/youenpu@gmail.com/transit_arrival_time`). Check that the model row count is close to the baselines'.

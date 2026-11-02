@@ -72,5 +72,5 @@ python_version = "3.12"
 strict = true
 
 [[tool.mypy.overrides]]
-module = ["pyspark.*", "pandas", "xgboost", "mlflow", "numpy"]
+module = ["pyspark.*", "pandas", "xgboost", "lightgbm", "torch", "mlflow", "numpy"]
 ignore_missing_imports = true

@@ -392,6 +392,9 @@ def train_ml_arrival_model() -> None:
     parser.add_argument("--train-rows", type=int, default=2_000_000)
     parser.add_argument("--seed", type=int, default=0, help="row sample and XGBoost randomness")
     parser.add_argument("--last-day", default=None, help="newest day to use, YYYY-MM-DD")
+    parser.add_argument(
+        "--model", default="xgboost", choices=["xgboost", "lightgbm", "mlp"], help="model family"
+    )
     args = parser.parse_args()
 
     from transit_reliability.ml.train import run
@@ -405,6 +408,7 @@ def train_ml_arrival_model() -> None:
         exclude,
         args.seed,
         args.last_day,
+        args.model,
     )
 
 
