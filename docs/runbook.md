@@ -125,8 +125,10 @@ silver job, so it also sends mail.
 
 If the watchdog says "could not check", suspect the Databricks token (rotate: `docs/commands.md`,
 "Token rotation"; the GitHub secret `DATABRICKS_TOKEN` is separate from the Worker's). GitHub disables
-scheduled workflows after 60 days without repository activity (unverified for this repository): push
-or run any workflow by hand to keep it alive. Compute cost of the monitor job: not yet measured.
+scheduled workflows after 60 days without repository activity. The `keepalive` workflow (1st and 15th
+of each month) re-enables itself through the API to restart that timer (added 2026-12-14; whether the
+API call really counts as activity is unverified, so check the Actions page after 2026-12-31 and push a
+commit if any workflow shows "disabled"). Manual fix: push any commit or run a workflow by hand. Compute cost of the monitor job: not yet measured.
 
 
 ## Dispatcher token and GitHub schedule (2026-10-20; decision 0020)
