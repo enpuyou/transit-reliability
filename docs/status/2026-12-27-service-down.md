@@ -1,0 +1,54 @@
+# Project status: the service is down, and how to bring it back
+
+Date: 2026-12-27. The owner does not need the service at the moment and chose to leave it down.
+
+## What is down
+
+No new bus data has been saved since 2026-11-13, and the public page still shows that day. The data collected
+from 2026-10-13 to 2026-11-13 is still in the landing volume.
+
+## Why
+
+Two separate things stopped, 11 days apart.
+
+1. **The jobs inside Databricks last started on 2026-11-02 at 17:00 UTC.** Their schedules are still switched on and
+   the last ingest run succeeded. The cause is not confirmed. The likely one is the Free Edition usage limit: job
+   compute was 46.4 units on 2026-11-01, against about 36 on each of the three days before.
+2. **The Databricks access token expired on 2026-11-13 at 18:39 UTC**, exactly 31 days after it was created. The
+   audit log shows only this one token, so the Cloudflare collector and the GitHub workflows must have shared it,
+   although `docs/runbook.md` describes two. Both lost access within seven minutes. The account has no token now.
+
+On 2026-12-27 the SQL warehouse first refused to start ("Serverless Compute ... is disabled in global warehouse
+config") and then started normally a few minutes later from the Databricks page.
+
+## What still runs, and fails
+
+- `transit-collector` still wakes every minute and cannot save anything.
+- `transit-dispatcher` still starts `publish_site.yml` every 15 minutes, and it fails.
+- GitHub's own schedules still start the other workflows now and then, and they fail too.
+
+The dispatcher's timers for `watchdog.yml` and `weather.yml` were removed on 2026-12-27 at the owner's request, to
+free two of the account's five Cloudflare timers. Both workflows keep their GitHub schedule, which is irregular.
+
+## How to bring it back
+
+1. In Databricks, start the Serverless Starter Warehouse to confirm that compute works.
+2. Create two tokens under Settings, Developer, Access tokens: `github` and `collector`. Choose a long lifetime
+   (the workspace allows up to 730 days) and write both expiry dates in `docs/runbook.md`.
+3. Store them. Each command asks for the value, so it never appears on screen or in the repository:
+
+   ```bash
+   gh secret set DATABRICKS_TOKEN --repo enpuyou/transit-reliability
+   cd workers/dispatcher && ./node_modules/.bin/wrangler secret put DATABRICKS_TOKEN --name transit-collector
+   ```
+
+   If Wrangler is signed out, a full `wrangler login` was refused twice on 2026-12-27, and this shorter one worked:
+   `./node_modules/.bin/wrangler login --scopes account:read user:read workers_scripts:write`
+4. Check that new files arrive in `vehicle_positions` within a few minutes (`docs/commands.md`).
+5. See whether the ingest job starts at the next half hour. If it does not, run it by hand and read the error.
+   Consider running it every few hours instead of every 30 minutes, to stay under the usage limit
+   (`resources/ingest_job.yml`).
+6. Run `gh workflow run publish_site.yml` and check that the page shows today's date.
+7. Decide whether the watchdog needs its timer back, since it is what reports an outage promptly.
+
+The bus feeds overwrite themselves, so the days after 2026-11-13 cannot be collected afterwards.
