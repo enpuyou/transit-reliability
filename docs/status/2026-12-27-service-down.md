@@ -21,6 +21,10 @@ Two separate things stopped, 11 days apart.
 On 2026-12-27 the SQL warehouse first refused to start ("Serverless Compute ... is disabled in global warehouse
 config") and then started normally a few minutes later from the Databricks page.
 
+The schedules came back by themselves that evening, after the owner signed in: the monitor job started at 23:12 Seattle
+time, its first run since 2026-11-02, just before it was paused. It failed in `hourly_checks`; its output was not read,
+but the newest data was six weeks old by then.
+
 ## What was switched off on 2026-12-27
 
 - The timers of `transit-collector` and `transit-dispatcher`. Both Workers and their secrets are still on Cloudflare.
