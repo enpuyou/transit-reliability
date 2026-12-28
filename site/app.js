@@ -398,7 +398,18 @@
     }
     return { cls: "good", text: "Pipeline healthy. Live probes checked " + ago(checked, now) + "; charts and tables built " + ago(built, now) + "." };
   }
+  // Set to false when the pipeline runs again (docs/status/2026-12-27-service-down.md).
+  var PAUSED = true;
+  function renderPaused(host) {
+    var cadence = document.getElementById("cadence");
+    if (cadence) cadence.remove();
+    host.replaceChildren(
+      el("div", { "class": "verdict warn", role: "status", text: "This project is paused." }),
+      el("p", { text: "The charts and tables were last updated on " + stamp(utc(state.data.generated_at)) + " and stay as they were then. The live bus map still works, because it reads the agency's feed directly." })
+    );
+  }
   function renderFreshness() {
+    if (PAUSED) { renderPaused(document.getElementById("freshness")); return; }
     var host = document.getElementById("freshness"), now = new Date(), data = state.data, status = state.status;
     var built = utc(data.generated_at), v = verdict(now);
     var newest = (data.tables.pipeline_tables || []).filter(function (r) { return r.layer === "bronze" && r.name === "vehicle_positions"; })[0];

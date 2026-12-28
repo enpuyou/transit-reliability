@@ -66,6 +66,7 @@ dt { font-weight: 600; } dd { margin: 0; color: var(--muted); }
 .verdict { padding: 10px 14px; border-radius: 8px; background: var(--soft); border: 1px solid var(--line); font-weight: 600; }
 .verdict.good { border-color: var(--good); color: var(--good); }
 .verdict.bad { border-color: var(--bad); color: var(--bad); }
+.verdict.warn { border-color: var(--warn); color: var(--warn); }
 .fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
 .fcol { background: var(--soft); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: .9rem; min-width: 0; }
 .fcol h4 { margin: 0 0 4px; font-size: .95rem; }

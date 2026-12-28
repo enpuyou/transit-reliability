@@ -4,7 +4,7 @@ Date: 2026-12-27. The owner does not need the service at the moment and chose to
 
 ## What is down
 
-No new bus data has been saved since 2026-11-13, and the public page still shows that day. The data collected
+No new bus data has been saved since 2026-11-13, and the charts on the public page are from 2026-11-02. The data collected
 from 2026-10-13 to 2026-11-13 is still in the landing volume.
 
 ## Why
@@ -28,8 +28,9 @@ config") and then started normally a few minutes later from the Databricks page.
   `pr` and `deploy` are still on, because they run only for a change or by hand.
 - The schedules of the three production jobs in Databricks (ingest, monitor and silver).
 
-The relay Worker `transit-relay`, which serves the live map, and the public page on GitHub Pages were still up when
-this was written.
+The relay Worker `transit-relay` and the public page stay up. The relay uses no Cloudflare timer and needs no
+Databricks access, so the live map still works. The page says that the project is paused and shows its last data. To
+publish a change to it during the pause, run `gh workflow run publish_paused.yml`.
 
 ## How to bring it back
 
@@ -55,7 +56,7 @@ this was written.
 6. See whether the ingest job starts at the next half hour. If it does not, run it by hand and read the error.
    Consider running it every few hours instead of every 30 minutes, to stay under the usage limit
    (`resources/ingest_job.yml`).
-7. Run `gh workflow run publish_site.yml` and check that the page shows today's date.
+7. Set `PAUSED` to `false` in `site/app.js`, push it, run `gh workflow run publish_site.yml`, and check that the page shows today's date.
 8. Decide whether the watchdog needs its timer back, since it is what reports an outage promptly.
 
 The bus feeds overwrite themselves, so the days after 2026-11-13 cannot be collected afterwards.

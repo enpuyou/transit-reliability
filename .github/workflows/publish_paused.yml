@@ -1,0 +1,46 @@
+name: publish-paused
+
+# Publish the site while the pipeline is paused. The usual workflow (publish_site.yml) reads its data from
+# Databricks, which has no working token during the pause, so this one keeps the data files that the public
+# page already serves. Started by hand only. See docs/status/2026-12-27-service-down.md.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Keep the data files of the current page
+        # a missing or broken file stops the run, so the public page is never replaced by an empty one
+        run: |
+          mkdir -p site/data
+          for f in site.json status.json stop_history.json; do
+            curl -fsS --retry 3 -o "site/data/$f" "https://enpuyou.github.io/transit-reliability/data/$f"
+            python3 -m json.tool "site/data/$f" > /dev/null
+          done
+
+      - uses: actions/configure-pages@v5
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4

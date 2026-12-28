@@ -29,6 +29,12 @@ Seattle (King County Metro) bus reliability analytics and arrival prediction, al
   - Why: Everything can be switched on again, and nothing keeps failing in the meantime
   - Rejected: Deleting the Workers, which would also delete their secrets
 
+### 2026-12-27 · Public page marked as paused
+- **Asked:** Keep the page but mark it as paused
+- **Decision:** Show a paused notice with the date of the last data, and publish with a separate workflow that reuses the data files already on the page
+  - Why: The usual workflow needs Databricks, which has no token now
+- **Result:** The live map still works, because the relay reads the agency's feed directly
+
 ## Known issues
 - [ ] Service is down: follow docs/status/2026-12-27-service-down.md to bring it back
 - [ ] Check the model-vs-agency comparison is fair: agency trip updates are pulled once a minute, vehicle positions (the model's input) every 20 s. Rescore with model inputs delayed 60 s.
