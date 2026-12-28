@@ -23,6 +23,12 @@ Seattle (King County Metro) bus reliability analytics and arrival prediction, al
   - Why: The service is not needed at the moment
 - **Result:** Cause and steps are in docs/status/2026-12-27-service-down.md. The dispatcher's watchdog and weather timers were removed and deployed
 
+### 2026-12-27 · Scheduled parts switched off
+- **Asked:** Take down the transit deployment, from the Workers to the rest
+- **Decision:** Removed the Worker timers, disabled seven GitHub workflows and paused three Databricks jobs
+  - Why: Everything can be switched on again, and nothing keeps failing in the meantime
+  - Rejected: Deleting the Workers, which would also delete their secrets
+
 ## Known issues
 - [ ] Service is down: follow docs/status/2026-12-27-service-down.md to bring it back
 - [ ] Check the model-vs-agency comparison is fair: agency trip updates are pulled once a minute, vehicle positions (the model's input) every 20 s. Rescore with model inputs delayed 60 s.

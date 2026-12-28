@@ -21,14 +21,15 @@ Two separate things stopped, 11 days apart.
 On 2026-12-27 the SQL warehouse first refused to start ("Serverless Compute ... is disabled in global warehouse
 config") and then started normally a few minutes later from the Databricks page.
 
-## What still runs, and fails
+## What was switched off on 2026-12-27
 
-- `transit-collector` still wakes every minute and cannot save anything.
-- `transit-dispatcher` still starts `publish_site.yml` every 15 minutes, and it fails.
-- GitHub's own schedules still start the other workflows now and then, and they fail too.
+- The timers of `transit-collector` and `transit-dispatcher`. Both Workers and their secrets are still on Cloudflare.
+- The GitHub workflows `daily_gtfs_static`, `events`, `incidents`, `keepalive`, `publish_site`, `watchdog` and `weather`.
+  `pr` and `deploy` are still on, because they run only for a change or by hand.
+- The schedules of the three production jobs in Databricks (ingest, monitor and silver).
 
-The dispatcher's timers for `watchdog.yml` and `weather.yml` were removed on 2026-12-27 at the owner's request, to
-free two of the account's five Cloudflare timers. Both workflows keep their GitHub schedule, which is irregular.
+The relay Worker `transit-relay`, which serves the live map, and the public page on GitHub Pages were still up when
+this was written.
 
 ## How to bring it back
 
@@ -44,11 +45,17 @@ free two of the account's five Cloudflare timers. Both workflows keep their GitH
 
    If Wrangler is signed out, a full `wrangler login` was refused twice on 2026-12-27, and this shorter one worked:
    `./node_modules/.bin/wrangler login --scopes account:read user:read workers_scripts:write`
-4. Check that new files arrive in `vehicle_positions` within a few minutes (`docs/commands.md`).
-5. See whether the ingest job starts at the next half hour. If it does not, run it by hand and read the error.
+4. Switch everything on again:
+   - Put the `crons` lines back in `workers/collector/wrangler.toml` and `workers/dispatcher/wrangler.toml` (each file
+     has the old line in a comment), and run `./node_modules/.bin/wrangler deploy` in both folders. The dispatcher
+     used to have timers for the watchdog and weather too; commit `ca3a73e` shows them.
+   - Run `gh workflow enable <name>.yml` for each workflow listed above.
+   - Resume the three production jobs in Databricks, under Jobs, or deploy the bundle.
+5. Check that new files arrive in `vehicle_positions` within a few minutes (`docs/commands.md`).
+6. See whether the ingest job starts at the next half hour. If it does not, run it by hand and read the error.
    Consider running it every few hours instead of every 30 minutes, to stay under the usage limit
    (`resources/ingest_job.yml`).
-6. Run `gh workflow run publish_site.yml` and check that the page shows today's date.
-7. Decide whether the watchdog needs its timer back, since it is what reports an outage promptly.
+7. Run `gh workflow run publish_site.yml` and check that the page shows today's date.
+8. Decide whether the watchdog needs its timer back, since it is what reports an outage promptly.
 
 The bus feeds overwrite themselves, so the days after 2026-11-13 cannot be collected afterwards.

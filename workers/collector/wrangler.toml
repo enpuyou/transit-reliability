@@ -5,7 +5,8 @@ compatibility_date = "2026-10-01"
 # Every minute. Within a run, vehicle positions are fetched 3 times, 20 seconds apart
 # (see src/collect.ts). Trip updates run once per run; alerts when minute % 5 == 0.
 [triggers]
-crons = ["* * * * *"]
+# Stopped on 2026-12-27 (docs/status/2026-12-27-service-down.md). To start again: crons = ["* * * * *"]
+crons = []
 
 [observability]
 enabled = true
